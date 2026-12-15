@@ -6,6 +6,15 @@ a month or a year ago, and keeps track of what you promised, predicted and want 
 tell your future self. It runs on your own computer. No account, nothing to pay.
 
 
+WHAT IT NEEDS
+
+  - A Mac, Windows or Linux computer, left on while you use Memodr.
+    (Used daily on a Mac; Windows and Linux are untested so far.)
+  - Python 3.9 or newer, which is free. The start file checks for it.
+  - No AI, no account, no internet. Nothing you write leaves your computer.
+    Claude can be added, but it's optional: see README.md.
+
+
 GETTING STARTED (about 2 minutes)
 
 1. Put this folder where you want to keep it, for example in Documents.

@@ -6,6 +6,27 @@ If Memodr is useful to you, you can [buy me a coffee](https://buymeacoffee.com/j
 
 Why it's built this way: [DESIGN.md](DESIGN.md). How it works, from capture to what comes back: [docs/how-it-works.md](docs/how-it-works.md).
 
+## What it needs, and what it doesn't
+
+Memodr is a prototype, built by one person for their own use. Before you try it:
+
+**It needs**
+- **A computer that stays on while you use it.** Memodr runs on your computer and you use it in your web browser. Closing its window stops it.
+- **Python 3.9 or newer** (free). Nothing else to install. The start file checks for it and says how to get it.
+- **Mac, Windows or Linux.** It's used daily on a Mac. The Windows start file and Linux haven't been tried on real machines yet: they should work, but expect rough edges, and please say if they don't.
+
+**It doesn't need**
+- **No AI, no Claude, no account, no internet.** Everything core runs on your computer with plain rules: reading your notes for promises, forecasts and letters, echoes from the past, search, Ask, the reading deck. Nothing you write leaves your computer.
+- **Claude is optional.** Start it with `--llm` and Claude also finds promises and forecasts the rules miss, and writes short answers with sources in Ask. That needs a Claude Console account (`ant auth login`) or an Anthropic API key, it costs money per use, and your notes are sent to Anthropic to do it. Only Claude is supported, not other AI models. Separately, you can let Claude (Claude Code, or any app that supports MCP) read and add to your brain from a chat: see *The doors*.
+
+**Good to know**
+- **Phones and tablets** use Memodr in their browser over your home Wi-Fi, while your computer runs it. There's no app to install, and it doesn't reach you away from home unless you set up something like Tailscale. To turn this on, start Memodr from a terminal with `--lan`.
+- **PDFs** need the free tool poppler (`brew install poppler` on a Mac); scanned PDFs also need tesseract. Text and markdown files need nothing.
+- **The internet is used only if you ask for it:** following podcasts (their feeds, and Apple's podcast directory to find a show), opening links, and Claude if you turn it on.
+- **Some importers fit the author's own exports**: Medium, Google Play Books, the Kindle library page, a foresight-report catalogue. The author's library isn't in the download, so a fresh Memodr starts empty. The Inbox is the general way in.
+- **Date words are English** (*by friday*, *in 2 weeks*, *end of month*).
+- **One person, one computer.** No sync between computers, no encryption of the brain file, and the link to your phone is plain HTTP protected by a pairing key. More under *Known limits* below.
+
 ## Get started (no coding needed)
 
 1. **Download it.** On this page, click the green **Code** button, then **Download ZIP**. Unzip it.
@@ -36,7 +57,7 @@ Open http://localhost:8765. `--demo` uses a brain seeded with a year of sample l
 | Flag | Does |
 |---|---|
 | `--lan` | Lets phones and tablets on your Wi-Fi connect. They pair once with a key printed in the terminal. |
-| `--llm` | Uses Claude to find implicit commitments and forecasts, and to write cited answers in Ask. Needs `pip install anthropic` plus `ant auth login` or `ANTHROPIC_API_KEY`. Each capture becomes one API call. |
+| `--llm` | Uses Claude to find implicit commitments and forecasts, and to write cited answers in Ask. Needs `pip install anthropic` plus `ant auth login` or `ANTHROPIC_API_KEY`. Each capture becomes one API call. The model is `claude-opus-5-5` unless `MEMODR_MODEL` says otherwise. |
 | `--port N` | Picks another port. |
 
 ## The doors
@@ -103,11 +124,11 @@ memodr/reading.py    the reading deck (cards, commentary, points, streaks, badge
 memodr/seed.py       demo data, generated relative to today
 web/                the app: vanilla JS, no build step, installable (PWA manifest)
 tests/              python3 -m unittest discover -s tests -t .
-library/            saved writing (Open Source Futures, from Medium) and reading/ (your books) as markdown
-notes/              standalone notes, e.g. Causal Lens Analysis
+library/            yours, made on first start and never uploaded: inbox/, plus anything you import
+notes/              yours too, for standalone notes; also never uploaded
 ```
 
-`data/` holds your brain and the pairing key, and is git-ignored.
+`data/` holds your brain and the pairing key. `data/`, `library/` and `notes/` are git-ignored, so none of your own material is ever part of the code.
 
 ## Known limits of the prototype
 
