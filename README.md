@@ -17,7 +17,7 @@ Memodr is a prototype, built by one person for their own use. Before you try it:
 
 **It doesn't need**
 - **No AI, no Claude, no account, no internet.** Everything core runs on your computer with plain rules: reading your notes for promises, forecasts and letters, echoes from the past, search, Ask, the reading deck. Nothing you write leaves your computer.
-- **AI is optional, and you choose which.** Turn it on and a model also finds promises and forecasts the rules miss, and writes short answers with sources in Ask. Pick one:
+- **AI is optional, and you choose which.** Turn it on and a model also finds promises and forecasts the rules miss, writes short answers with sources in Ask, and gives an overview and angles for *What do I have on …?*. Pick one:
   - **A model on your own computer**, in [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai): free and private, nothing leaves your computer. It needs a computer with enough memory for the model, and small models are hit-and-miss (when one gives no answer, Memodr falls back to its own).
   - **A service**: Claude, OpenAI, Gemini, OpenRouter, or any server that speaks the OpenAI protocol. Your notes are sent to that service, it usually costs money per use, and it needs an account and a key.
 
@@ -79,7 +79,7 @@ Everything writes to one SQLite file.
 | **Browser** (desktop) | The full app. Press `N` anywhere to capture, `/` to search. |
 | **Phone / tablet** | *Let my phone in* on Doors (or `serve --lan`), open the LAN address, enter the key, then *Add to Home Screen*. Captures made offline queue on the device and sync with their original time. |
 | **Terminal** | `bin/memodr add "need to call mum by friday #family"`, `bin/memodr today`, `bin/memodr ask "what was I doing a year ago?"`, `bin/memodr ahead`, `bin/memodr done 12` |
-| **Claude** (MCP) | `claude mcp add memodr -- "$PWD/bin/memodr" mcp` (add `--demo` to try it on sample data). Tools: `remember`, `recall`, `look_back`, `today_brief`, `look_ahead`, `update_loop`, `grade_prediction`, `listening`, `mark_episode`, `reading_deck`, `answer_reading_card`, `reading_now`, `threads`, `to_read`, `answer_to_read`. |
+| **Claude** (MCP) | `claude mcp add memodr -- "$PWD/bin/memodr" mcp` (add `--demo` to try it on sample data). Tools: `remember`, `recall`, `what_i_have`, `look_back`, `today_brief`, `look_ahead`, `update_loop`, `grade_prediction`, `listening`, `mark_episode`, `reading_deck`, `answer_reading_card`, `reading_now`, `threads`, `to_read`, `answer_to_read`. |
 | **Any web page** | The bookmarklet on the Doors page captures the current page's title and link. |
 | **iOS Share Sheet / Shortcuts** | POST plain text to `/api/capture` with the `X-Memodr-Key` header (recipe on the Doors page). |
 | **macOS notification** | `bin/memodr today --notify`. Schedule it with cron or launchd for a morning nudge. |
@@ -113,6 +113,7 @@ The **Today** page is finite and ends with "That's everything for today":
 
 - **Ahead:** letters opening today, predictions to grade, loops due or overdue, what's coming in the next week.
 - **Back:** echoes from 1 week, 1/3/6 months, and 1 and 2 years ago, plus the nearest anniversary further back ("Four years ago today"); notes you asked to see again; one forgotten note (or a book you were reading) weighted toward what you're writing about now; loops nobody has touched in 3 weeks ("still care?").
+- **What do I have on …?** In Ask, *What do I have on systems thinking?*, *Anything about Asia?* or *Everything on China* shows everything on a topic: how much, of what kind (your notes, articles, books, reports, podcasts, chats), which are about it and which only mention it, each with the passage that names it. When there's a lot, it offers ways to narrow it down: words that often come with the topic (China: Japan, India, Korea), kind and year. With the AI layer on, a model also writes a short overview, asks which angle you mean, and suggests other names to look for (Chinese, Beijing). Also `bin/memodr ask "what do I have on asia"`, and the `what_i_have` tool for Claude.
 - **History**, in a sidebar (press `H`, or ☰ on a phone): everything you've written or saved, by year, month and day, so you can go straight back to one entry. Show everything or just notes, articles, books, reports or chats.
 - **One question a day**, drawn from your own patterns (a tag spiking, a person who keeps coming up) or the day of the week. Your answer becomes an entry.
 

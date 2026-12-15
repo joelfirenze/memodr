@@ -15,6 +15,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from . import topics
 from .parse import _add_months, dfmt, parse
 from .textsim import Index, tokens
 
@@ -1116,6 +1117,10 @@ class Brain:
     def ask(self, q: str, now: datetime | None = None) -> dict:
         now = now or datetime.now()
         period = self.period_from_text(q, now)
+        subject = topics.subject_of(q)
+        if subject and not period:  # "what do I have on X?": everything on it, grouped, with ways to narrow
+            t = topics.find(self, subject, now=now)
+            return {"topic": t, "answer": t["summary"], "sources": [], "mode": t["mode"], "period": None, "by": t["by"]}
         topic = re.sub(r"\b(what|when|who|did|do|i|my|me|was|were|about|say|said|think|thought|happened|"
                        r"in|on|the|a|last|this|past|week|month|year|ago|one|yesterday|have|has|been|"
                        r"january|february|march|april|may|june|july|august|september|october|november|december|\d+)\b",

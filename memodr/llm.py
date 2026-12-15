@@ -2,6 +2,7 @@
 
 - enrich(): finds implicit structure the rules miss ("I told Sam I'd look at it" → a loop)
 - answer(): writes a summarised answer to "ask" questions, citing source entries as [#id]
+- topic(): for "what do I have on X?", an overview of what's there, the angles it splits into, related words
 
 Providers:
   claude       Anthropic's Claude (pip install anthropic; `ant auth login` or ANTHROPIC_API_KEY)
@@ -114,6 +115,39 @@ def clean_enrich(data: dict, now: datetime) -> dict:
     return out
 
 
+TOPIC_SYSTEM = """You help someone see what their own second brain holds on a topic. You get the topic and a sample of their matching entries: id, date, kind (notes they wrote, articles, books, reports, podcast episodes, chats), whether the entry is about the topic or only mentions it, its title or opening, and the passage that names the topic.
+
+Reply with:
+- summary: 2 to 4 sentences, addressed to them as "you". What kinds of material they have on it and the main threads running through it, citing entries as [#id]. Only say what the entries show; never invent.
+- question: if the material splits into clearly different angles, one short question asking which they mean (for example "Do you mean China's economy, its foreign policy, or Chinese philosophy?"). Otherwise an empty string.
+- angles: up to 5 distinct angles actually present in these entries. Each has a short label (2 to 4 words) and 1 to 3 terms: single words or short phrases that appear in those entries' text and would find them.
+- related: up to 5 other names for the same topic that these entries don't already use: synonyms, other spellings, the adjective form, its key places or people (for China: Chinese, Beijing, PRC). Not neighbouring topics: for systems thinking, "feedback loops" fits but "climate" doesn't. Use an empty list if none fit."""
+
+TOPIC_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "question": {"type": "string"},
+        "angles": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"label": {"type": "string"}, "terms": {"type": "array", "items": {"type": "string"}}},
+            "required": ["label", "terms"], "additionalProperties": False}},
+        "related": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["summary", "question", "angles", "related"],
+    "additionalProperties": False,
+}
+
+
+def _topic_prompt(subject: str, narrow: list[str], total: int, sample: list[dict], now: datetime) -> str:
+    lines = "\n".join(
+        f"[#{f['id']}] {f['day']} {f['kind']}{' (about it)' if f['about'] else ' (mentions it)'}: "
+        f"{f['title'] or f['excerpt'] or ''} | {f['snippet']}" for f in sample)
+    on = subject.replace("|", " or ") + (f", narrowed to entries that also name: {', '.join(narrow)}" if narrow else "")
+    return (f"Today is {now:%A %Y-%m-%d}.\nTopic: {on}\nThey have {total} matching entries; "
+            f"here are up to {len(sample)} of the most relevant.\n<entries>\n{lines}\n</entries>")
+
+
 def _json_from(text: str) -> dict:
     """The JSON object in a model's reply, even wrapped in ```json fences or after <think>…</think>."""
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
@@ -178,6 +212,15 @@ class Claude:
                                                   f"Question: {question}"}],
         )
         return "".join(b.text for b in resp.content if b.type == "text").strip()
+
+    def topic(self, subject: str, narrow: list[str], total: int, sample: list[dict], now: datetime) -> dict:
+        resp = self._create(
+            max_tokens=16000,
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": TOPIC_SCHEMA}},
+            system=TOPIC_SYSTEM,
+            messages=[{"role": "user", "content": _topic_prompt(subject, narrow, total, sample, now)}],
+        )
+        return json.loads(next(b.text for b in resp.content if b.type == "text"))
 
 
 class OpenAICompatible:
@@ -269,6 +312,10 @@ class OpenAICompatible:
         if not text:  # small reasoning models sometimes think and then say nothing
             raise RuntimeError("the model gave no answer")
         return text
+
+    def topic(self, subject: str, narrow: list[str], total: int, sample: list[dict], now: datetime) -> dict:
+        raw = self._chat(TOPIC_SYSTEM, _topic_prompt(subject, narrow, total, sample, now), schema=TOPIC_SCHEMA)
+        return _json_from(raw)
 
 
 def read_settings(path: Path | None = None) -> dict:

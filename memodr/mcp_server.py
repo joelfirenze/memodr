@@ -22,6 +22,7 @@ INSTRUCTIONS = (
     "and ahead (open loops, predictions, letters to their future self). Use `remember` when the user shares "
     "something worth keeping: a thought, a commitment, a forecast, a decision. Ask them first unless they asked you "
     "to save it. Use `recall` and `look_back` before answering questions about their past, and cite entry ids. "
+    "For 'what do I have on X?', use `what_i_have`; when it's broad, offer its angles before listing everything. "
     "Never present something as their memory unless it came from these tools. "
     "Memodr also follows the user's podcasts: `listening` shows new episodes it's waiting to hear about; "
     "use `mark_episode` only with the user's own answer (played, later, skip). "
@@ -46,6 +47,18 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"query": {"type": "string"},
                                                        "limit": {"type": "integer", "default": 12}},
                      "required": ["query"]}},
+    {"name": "what_i_have",
+     "description": "Everything in the user's brain on a topic ('what do I have on systems thinking / Asia / China?'): "
+                    "how much, of what kind (notes, their articles, books, reports, podcasts, chats), which entries are "
+                    "about it and which only mention it, and narrower angles when it's broad. Use 'and' to narrow "
+                    "(e.g. topic 'china', and ['japan']); 'a|b' in topic looks for either. When the result is broad, "
+                    "offer the user its angles rather than listing everything.",
+     "inputSchema": {"type": "object", "properties": {
+         "topic": {"type": "string"},
+         "and": {"type": "array", "items": {"type": "string"}, "description": "Words that must also appear"},
+         "kind": {"type": "string", "enum": ["notes", "article", "book", "report", "episode", "chat"]},
+         "year": {"type": "string"}},
+         "required": ["topic"]}},
     {"name": "look_back",
      "description": "List entries written between two dates (inclusive), oldest first. Use for 'what was I doing in March', "
                     "'what happened a year ago', weekly reviews.",
@@ -124,6 +137,10 @@ def call_tool(brain: Brain, name: str, args: dict) -> str:
     if name == "recall":
         rows = brain.search(args["query"], limit=int(args.get("limit", 12)))
         return "\n".join(render.entry_line(e, PLAIN) for e in rows) or "No matching entries."
+    if name == "what_i_have":
+        from . import topics
+        t = topics.find(brain, args["topic"], narrow=args.get("and") or [], kind=args.get("kind"), year=args.get("year"), ai=False)
+        return render.topic(t, PLAIN) + "\n\n(cite entries by their #id)"
     if name == "look_back":
         start, end = date.fromisoformat(args["start"]), date.fromisoformat(args["end"])
         res = brain.timeline(start=start.isoformat(), end=f"{end.isoformat()}T23:59:59", limit=200)

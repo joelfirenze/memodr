@@ -199,6 +199,9 @@ def main(argv: list[str] | None = None) -> None:
         print("\n".join(render.entry_line(e, style) for e in rows) or "Nothing found.")
     elif args.cmd == "ask":
         res = brain.ask(" ".join(args.question))
+        if res.get("topic"):
+            print(render.topic(res["topic"], style))
+            return
         print(res["answer"])
         if res["mode"] != "ai":
             print(style.dim("(offline recall: add --llm, or --provider ollama|lmstudio|openai|…, for a written answer)"))

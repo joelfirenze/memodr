@@ -20,7 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import backup, inbox, podcasts, reading
+from . import backup, inbox, podcasts, reading, topics
 from .brain import Brain
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -134,6 +134,12 @@ def make_handler(brain: Brain, key: str, port: int, lan, demo: bool):
     @route("GET", "/api/search")
     def search(h, body, q):
         return {"results": brain.search(q.get("q", ""), limit=int(q.get("limit", 30)))}
+
+    @route("GET", "/api/topic")
+    def topic(h, body, q):
+        """What do I have on X: q=X (a|b for either), and=words,that,must,also,appear, kind=, year=."""
+        narrow = [t for t in (q.get("and") or "").split(",") if t.strip()]
+        return topics.find(brain, q.get("q", ""), narrow=narrow, kind=q.get("kind") or None, year=q.get("year") or None)
 
     @route("GET", "/api/insights")
     def insights(h, body, q):

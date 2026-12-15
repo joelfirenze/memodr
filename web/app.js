@@ -956,11 +956,13 @@ async function viewAsk() {
     const ins = await api('/api/insights');
     const t = ins.themes[0]?.tag, p = ins.people[0]?.person;
     if (t) sugg.splice(1, 0, `What have I said about #${t}?`);
+    sugg.unshift(`What do I have on ${t && !/^(inbox|medium|kindle|play-books|keep|star|books?|reading|reports?|articles?|podcasts?|episodes?|chats?|claude|own-work)$/.test(t) ? t.replace(/-/g, ' ') : 'systems thinking'}?`);
     if (p) sugg.push(`What's been going on with @${p}?`);
     if (ins.calibration.n) sugg.push('What have I predicted?');
   } catch { /* suggestions are optional */ }
   view.innerHTML = `
-    <div class="page-head"><h1>Ask your past</h1><p class="lede">Questions about what you've lived and thought. Answers point back to what you actually wrote.</p></div>
+    <div class="page-head"><h1>Ask your past</h1><p class="lede">Questions about what you've lived and thought. Answers point back to what you actually wrote.
+      Ask <i>What do I have on …?</i> to see everything on a topic, and narrow it down.</p></div>
     <form class="ask-form" id="ask-form"><input id="ask-input" placeholder="What was I worried about last month?" aria-label="Question" autocomplete="off"><button class="btn primary">Ask</button></form>
     <div class="chips">${sugg.map((s) => `<button class="chip" data-act="ask" data-q="${esc(s)}">${esc(s)}</button>`).join('')}</div>
     <div class="thread" id="thread"></div>`;
@@ -986,11 +988,65 @@ async function runAsk(q) {
 function renderThread() {
   const el = $('#thread');
   if (!el) return;
-  el.innerHTML = state.thread.map((t) => `<div class="qa"><div class="q">${esc(t.q)}</div>
+  el.innerHTML = state.thread.map((t, i) => `<div class="qa"><div class="q">${esc(t.q)}</div>
     ${t.pending ? '<div class="a"><span class="thinking"><i></i><i></i><i></i></span></div>'
+      : t.topic ? topicHTML(t.topic, i, t.narrowing)
       : `<div class="a">${esc(t.answer).replace(/\[#(\d+)\]/g, '<span class="cite" data-act="entry" data-id="$1">[#$1]</span>')}</div>
          <div class="mode">${t.mode === 'ai' || t.mode === 'claude' ? `Answered by ${esc(t.by || 'Claude')} from ${t.sources.length} entries` : t.mode === 'error' ? '' : `Offline recall over ${t.sources.length} entries · turn on the AI layer for a written answer (see Doors)`}${t.period ? ` · ${esc(t.period)}` : ''}</div>
          <div class="sources">${t.sources.slice(0, 6).map(mini).join('')}</div>`}</div>`).join('');
+}
+
+// What do I have on X: everything on a topic, grouped, with ways to narrow it
+const cites = (s) => esc(s).replace(/\[#(\d+)\]/g, '<span class="cite" data-act="entry" data-id="$1">[#$1]</span>');
+function topicHTML(tp, i, busy) {
+  const chip = (label, n, attrs) => `<button class="chip" data-act="topic" data-i="${i}" ${attrs}>${esc(label)}${n != null ? ` <span class="n">${n}</span>` : ''}</button>`;
+  const crumbs = [`<b>${esc(tp.terms.join(' or '))}</b>`,
+    ...tp.and.map((a, j) => `<span class="crumb">+ ${esc(a.replace(/\|/g, ' or '))} <button class="x" data-act="topic" data-i="${i}" data-drop="${j}" aria-label="Remove ${esc(a)}">✕</button></span>`),
+    ...(tp.kind ? [`<span class="crumb">${esc((tp.facets.kinds.find((k) => k.key === tp.kind) || {}).label || tp.kind)} only <button class="x" data-act="topic" data-i="${i}" data-kind="" aria-label="All kinds">✕</button></span>`] : []),
+    ...(tp.year ? [`<span class="crumb">${esc(tp.year)} <button class="x" data-act="topic" data-i="${i}" data-year="" aria-label="All years">✕</button></span>`] : [])];
+  const narrowing = [
+    ...tp.angles.map((a) => chip(a.label, a.n, `data-add="${esc(a.terms.join('|'))}"`)),
+    ...(tp.angles.length ? [] : tp.facets.themes.map((x) => chip(x.term, x.n, `data-add="${esc(x.term)}"`)))];
+  const kinds = tp.kind ? [] : tp.facets.kinds.map((k) => chip(k.label, k.n, `data-kind="${esc(k.key)}"`));
+  const years = tp.year ? [] : tp.facets.years.slice(0, 12).map((y) => chip(y.year, y.n, `data-year="${esc(y.year)}"`));
+  const row = (f) => `<button class="topic-item" data-act="entry" data-id="${f.id}">
+      <span class="ti-head"><span class="ti-title">${esc(f.title || f.excerpt || '')}</span><span class="muted ti-day">${esc(fmtDay(f.day))}${f.about ? '' : ' · mentions it'}</span></span>
+      <span class="ti-snip muted">${esc(f.snippet)}</span></button>`;
+  return `<div class="a topic${busy ? ' busy' : ''}">
+    <p class="topic-crumbs">${crumbs.join(' ')}</p>
+    <p>${cites(tp.summary)}</p>
+    ${tp.question ? `<p class="topic-q">${esc(tp.question)}</p>` : ''}
+    ${tp.total && (narrowing.length || kinds.length || years.length) ? `<div class="topic-narrow">
+      ${tp.broad ? `<p class="muted">That's a lot. Narrow it down:</p>` : ''}
+      ${narrowing.length ? `<div class="chips"><span class="chips-label">${tp.angles.length ? 'Angles' : 'Often with it'}</span>${narrowing.join('')}</div>` : ''}
+      ${kinds.length ? `<div class="chips"><span class="chips-label">Kind</span>${kinds.join('')}</div>` : ''}
+      ${years.length > 1 ? `<div class="chips"><span class="chips-label">Year</span>${years.join('')}</div>` : ''}
+    </div>` : ''}
+    ${tp.related.length ? `<div class="chips"><span class="chips-label">Also look for</span>${tp.related.map((r) => chip(r.term, r.n, `data-or="${esc(r.term)}"`)).join('')}</div>` : ''}
+    ${tp.groups.map((g) => `<section class="topic-group"><h4>${esc(g.label)} <span class="n">${g.n}</span></h4>
+      ${g.items.map(row).join('')}
+      ${g.more ? `<button class="btn small ghost" data-act="topic" data-i="${i}" data-kind="${esc(g.kind)}">Show all ${g.n}</button>` : ''}</section>`).join('')}
+    <div class="mode">${tp.mode === 'ai' ? `Overview by ${esc(tp.by || 'AI')}` : 'Found offline · turn on the AI layer for an overview and smarter angles (see Doors)'}</div>
+  </div>`;
+}
+async function narrowTopic(el) {
+  const item = state.thread[+el.dataset.i];
+  if (!item?.topic || item.narrowing) return;
+  const tp = item.topic;
+  let q = tp.terms.join('|'), and = [...tp.and], kind = tp.kind || '', year = tp.year || '';
+  if (el.dataset.add) and.push(el.dataset.add);
+  if (el.dataset.drop != null) and.splice(+el.dataset.drop, 1);
+  if (el.dataset.or) q += `|${el.dataset.or}`;
+  if (el.dataset.kind != null) kind = el.dataset.kind;
+  if (el.dataset.year != null) year = el.dataset.year;
+  item.narrowing = true;
+  renderThread();
+  try {
+    const p = new URLSearchParams({ q, and: and.join(','), kind, year });
+    item.topic = await api(`/api/topic?${p}`);
+  } catch (e) { toast(e.message); }
+  item.narrowing = false;
+  renderThread();
 }
 
 // Insights: is this working?
@@ -1358,6 +1414,7 @@ document.addEventListener('click', async (ev) => {
       case 'welcome-done': await api('/api/welcome/done', { body: {} }); renderStart(null); break;
       case 'welcome-show': await api('/api/welcome/show', { body: {} }); if (location.hash.replace(/^#\/?/, '').split('?')[0] === 'today') route(); else location.hash = '#/today'; break;
       case 'retry': location.reload(); break;
+      case 'topic': await narrowTopic(el); break;
       case 'phone-on': case 'phone-off': {
         el.disabled = true;
         try { await api('/api/doors/phone', { body: { on: el.dataset.act === 'phone-on' } }); } finally { el.disabled = false; }

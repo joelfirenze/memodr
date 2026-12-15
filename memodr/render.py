@@ -249,3 +249,23 @@ def threads(ts: list[dict], s: Style, limit: int | None = None, head: bool = Tru
         if ids:
             out.append(s.dim("    " + ", ".join(ids)))
     return "\n".join(out) or "No threads today."
+
+
+def topic(t: dict, s: Style) -> str:
+    """What do I have on X, for the terminal."""
+    out = [t["summary"], ""]
+    for g in t["groups"]:
+        out.append(s.b(f"{g['label']} ({g['n']})"))
+        for f in g["items"]:
+            name = f["title"] or f["excerpt"] or ""
+            out.append(f"  {s.dim('#' + str(f['id']) + ' · ' + f['day'])}  {_short(name)}" + ("" if f["about"] else s.dim("  (mentions it)")))
+        if g["more"]:
+            out.append(s.dim(f"  … and {g['more']} more"))
+    if t.get("question"):
+        out += ["", t["question"]]
+    narrower = [a["label"] for a in t.get("angles", [])] or [x["term"] for x in t["facets"]["themes"]]
+    if t["broad"] and narrower:
+        out += ["", s.dim("Narrow it: " + ", ".join(narrower[:6]))]
+    if t.get("related"):
+        out.append(s.dim("Also look for: " + ", ".join(f"{r['term']} ({r['n']})" for r in t["related"])))
+    return "\n".join(out)
