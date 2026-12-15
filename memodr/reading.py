@@ -25,6 +25,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .books import from_kindle_page
+from .parse import dfmt
 from .brain import ago, iso, to_date, to_dt
 from .textsim import tokens
 
@@ -402,7 +403,7 @@ def _apply(brain, card_id: int, action: str, when: str | None, line: str | None,
                 brain.amend_document(eid, f"Picked up again in {MONTHS[now.month - 1]} {now.year}.", {"depth": "reading"})
             brain.db.execute("UPDATE cards SET status='reading', entry_id=?, answered_at=?, ask_after=? WHERE id=?",
                              (eid, iso(now), iso(now + timedelta(days=CHECK_IN_DAYS)), card_id))
-            pts, msg = POINTS["reading"], f"On your bedside table. I'll check in around {(now + timedelta(days=CHECK_IN_DAYS)):%-d %B}."
+            pts, msg = POINTS["reading"], f"On your bedside table. I'll check in around {dfmt(now + timedelta(days=CHECK_IN_DAYS), '%-d %B')}."
         elif action == "still":
             brain.db.execute("UPDATE cards SET ask_after=?, asked=asked+1 WHERE id=?",
                              (iso(now + timedelta(days=CHECK_IN_DAYS)), card_id))

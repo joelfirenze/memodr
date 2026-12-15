@@ -16,7 +16,7 @@ Memodr is a second brain that looks both ways: **back** at what you wrote, read 
 
 - **One file.** Everything lives in one SQLite database (`data/memodr.db`, WAL mode). Back it up by copying it.
 - **One class.** Every door (the web server, the command line, the MCP server for Claude) calls the same `Brain` class. None of them touches the database directly, so they all behave the same way.
-- **Standard library only.** Python 3.10+, `http.server`, `sqlite3`, plain JavaScript in the browser. Nothing to install for the core. Two optional extras: poppler's `pdftotext` for PDF reports, and the `anthropic` package for the Claude layer.
+- **Standard library only.** Python 3.9+, `http.server`, `sqlite3`, plain JavaScript in the browser. Nothing to install for the core. Two optional extras: poppler's `pdftotext` for PDF reports, and the `anthropic` package for the Claude layer.
 
 ## 1. Putting things in
 
@@ -56,6 +56,8 @@ The importers that feed them:
 | `memodr books EXPORT` (`books.py`) | a Google Play Books export, a Kindle library list | books, on the day you last had each open, with how far you got |
 | `memodr reports CATALOGUE.json` (`reports.py`) | a catalogue of PDFs and web pages | reports, on the day each was published; text via `pdftotext`, with OCR as a fallback for decks |
 | `memodr follow SHOW` (`podcasts.py`) | a show's public RSS feed | episodes, but only once you say you played one |
+
+**The Inbox** (`inbox.py`) is the no-terminal way in: a plain folder, `library/inbox/`, created on first start. Drop text, markdown or PDF files there and Today offers *Bring them in*; each comes in once, as an article on its own date, and the files stay where they are. A first start also shows a welcome card pointing to the Inbox and to the brain file, until you put it away.
 
 Saved originals (PDFs and the like) sit in `library/`. The server hands them back at `/library/…` so an entry can link to its PDF.
 

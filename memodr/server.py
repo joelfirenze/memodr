@@ -13,12 +13,13 @@ import secrets
 import socket
 import sys
 import threading
+import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import podcasts, reading
+from . import inbox, podcasts, reading
 from .brain import Brain
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -183,6 +184,25 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
         return reading.answer(brain, int(cid), str(body.get("action", "")), when=body.get("when") or None,
                               line=body.get("line") or None, comment=str(body.get("comment") or "") or None)
 
+    @route("GET", "/api/inbox")
+    def _inbox(h, body, q):
+        return inbox.summary(brain)
+
+    @route("POST", "/api/inbox")
+    def _inbox_act(h, body, q):
+        action = body.get("action")
+        if action == "bring_in":
+            return inbox.bring_in(brain)
+        if action == "reveal":
+            if h.client_address[0] not in LOCAL:
+                raise PermissionError("the Inbox folder opens on the computer running Memodr")
+            return inbox.reveal(brain)
+        raise ValueError("action must be bring_in or reveal")
+
+    @route("POST", "/api/welcome/done")
+    def _welcome_done(h, body, q):
+        return inbox.welcome_done(brain)
+
     @route("GET", "/api/pile")
     def get_pile(h, body, q):
         return reading.pile(brain, status=q.get("status") or "waiting")
@@ -280,10 +300,18 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
     return Handler
 
 
-def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False) -> None:
+def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False, open_browser: bool = False) -> None:
     key = load_key(brain.path.parent)
     host = "0.0.0.0" if lan else "127.0.0.1"
-    httpd = ThreadingHTTPServer((host, port), make_handler(brain, key, port, lan, demo))
+    try:
+        httpd = ThreadingHTTPServer((host, port), make_handler(brain, key, port, lan, demo))
+    except OSError:  # most often: Memodr is already running (another window), so just show it
+        print(f"\n  Something is already using port {port}. If it's Memodr, it's already running:")
+        print(f"  http://localhost:{port}\n")
+        if open_browser:
+            webbrowser.open(f"http://localhost:{port}")
+        return
+    box = inbox.ensure(brain)
     threading.Thread(target=podcasts.keep_fresh, args=(brain,), daemon=True).start()  # new episodes, every few hours
     ip = lan_ip()
     print(f"\n  Memodr is awake {'(demo brain)' if demo else ''}")
@@ -293,8 +321,13 @@ def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False)
         print(f"  ├─ pairing key     {key}")
     else:
         print("  ├─ other devices   restart with --lan to open it to your Wi-Fi")
-    print(f"  ├─ brain file      {brain.path}")
+    print(f"  ├─ brain file      {brain.path.resolve()}")
+    print(f"  ├─ inbox folder    {box}   (drop writing here, then bring it in from Today)")
     print(f"  └─ Claude          {'on: enrichment and synthesised answers' if brain.llm else 'off (start with --llm to enable)'}\n")
+    if open_browser:
+        threading.Timer(0.6, webbrowser.open, args=(f"http://localhost:{port}",)).start()
+        print("  Leave this window open while you use Memodr. Close it (or press Ctrl+C) to stop.\n")
+    print("", end="", flush=True)  # show the status now, even when the output isn't a terminal
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

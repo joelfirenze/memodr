@@ -18,6 +18,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+from .parse import dfmt
+
 _POS = re.compile(r"GBS\.([A-Z]+)(\d*)")
 _OWNED = {"purchased": "Bought", "free": "Added free", "sample": "Downloaded a sample",
           "upload": "Uploaded"}
@@ -211,9 +213,9 @@ def note(book: dict) -> tuple[str, str]:
         ", ".join(book["authors"]),
         ", ".join(filter(None, [book.get("publisher"), book.get("year")])),
         f"{book['pages']} pages" if book.get("pages") else None]))
-    reading = f"Last opened on {when:%A %-d %B %Y}, {book['progress']['phrase']}."
+    reading = f"Last opened on {dfmt(when, '%A %-d %B %Y')}, {book['progress']['phrase']}."
     if got and got.date() != when.date():
-        reading += f" {_OWNED.get(book['ownership'], 'Added')} on {got:%-d %B %Y} in {book['store']}."
+        reading += f" {_OWNED.get(book['ownership'], 'Added')} on {dfmt(got, '%-d %B %Y')} in {book['store']}."
     else:
         reading += f" {_OWNED.get(book['ownership'], 'Added')} that day in {book['store']}."
     front = {

@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .parse import _add_months, parse
+from .parse import _add_months, dfmt, parse
 from .textsim import Index, tokens
 
 SCHEMA = """
@@ -97,7 +97,7 @@ def to_date(s: str) -> date:
 
 
 def fmt_day(d: date) -> str:
-    return d.strftime("%a %-d %b") + ("" if d.year == date.today().year else d.strftime(" %Y"))
+    return dfmt(d, "%a %-d %b") + ("" if d.year == date.today().year else d.strftime(" %Y"))
 
 
 def ago(then: datetime | date, now: datetime) -> str:
@@ -618,13 +618,16 @@ class Brain:
         deck = reading.deck(self, now)
         threads = reading.threads(self, now)
         pile = reading.pile(self, now)
+        from . import inbox
+        start, waiting = inbox.welcome(self), inbox.summary(self)
         hour = now.hour
         return {
-            "date": tds, "date_label": now.strftime("%A, %-d %B"),
+            "date": tds, "date_label": dfmt(now, "%A, %-d %B"),
             "greeting": "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening",
             "order": "ahead_first" if hour < 14 else "behind_first",
             "ahead": ahead, "upcoming": upcoming, "behind": behind, "question": question, "stats": stats,
             "listen": listen, "deck": deck, "threads": threads, "pile": pile,
+            "welcome": start, "inbox": waiting,
         }
 
     def _echoes(self, now: datetime) -> list[dict]:
@@ -653,7 +656,7 @@ class Brain:
             word = {"week": "One week", "month": f"{['', 'One', 'Two', 'Three', '', '', 'Six'][n]} month{'s' if n > 1 else ''}",
                     "year": "One year" if n == 1 else "Two years"}[unit]
             out.append({"type": "echo", "title": f"{word} ago{' today' if exact else ''}",
-                        "context": fmt_day(hit) if not exact else hit.strftime("%A %-d %B %Y"),
+                        "context": fmt_day(hit) if not exact else dfmt(hit, "%A %-d %B %Y"),
                         "entries": self._hydrate(found, now)})
         deep = self._deep_echo(td, sealed | private)
         if deep:
@@ -684,7 +687,7 @@ class Brain:
         (gap, years), hit, rows = best
         word = NUM_WORDS[years].capitalize() if years < len(NUM_WORDS) else str(years)
         return {"type": "echo", "title": f"{word} years ago{' today' if gap == 0 else ' this week'}",
-                "context": hit.strftime("%A %-d %B %Y"), "entries": rows}
+                "context": dfmt(hit, "%A %-d %B %Y"), "entries": rows}
 
     def _resurfacing(self, now: datetime) -> list[dict]:
         td = now.date()
@@ -1088,7 +1091,7 @@ class Brain:
             for i in range(7, -1, -1):
                 ws, we = monday - timedelta(weeks=i), monday - timedelta(weeks=i - 1)
                 weeks.append({
-                    "week": ws.isoformat(), "label": ws.strftime("%-d %b"),
+                    "week": ws.isoformat(), "label": dfmt(ws, "%-d %b"),
                     "opened": self._one("SELECT count(*) n FROM loops WHERE created_at >= ? AND created_at < ?",
                                         (ws.isoformat(), we.isoformat()))["n"],
                     "closed": self._one("SELECT count(*) n FROM loops WHERE status='done' AND closed_at >= ? AND closed_at < ?",

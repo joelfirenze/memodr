@@ -91,7 +91,7 @@ async function api(path, { body } = {}) {
   try {
     res = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
   } catch {  // still a TypeError, so captures made offline queue up as before
-    throw new TypeError("can't reach Memodr. Is it running (bin/memodr serve)? Nothing was saved");
+    throw new TypeError("can't reach Memodr. Is it running? (Double-click Start Memodr.) Nothing was saved");
   }
   if (res.status === 401) { showPair(); throw new Error('unpaired'); }
   const data = await res.json().catch(() => ({}));
@@ -332,7 +332,7 @@ async function route() {
   try {
     await views[v]();
   } catch (e) {
-    if (e.message !== 'unpaired') view.innerHTML = `<div class="page-head"><h1>Can't reach your brain</h1><p class="lede">${esc(e.message)}. Is <code>bin/memodr serve</code> running?</p></div>`;
+    if (e.message !== 'unpaired') view.innerHTML = `<div class="page-head"><h1>Can't reach your brain</h1><p class="lede">${esc(e.message)}. Is Memodr running? Double-click <b>Start Memodr</b> in your Memodr folder, or run <code>bin/memodr serve</code>.</p></div>`;
   }
   view.focus({ preventScroll: true });
   scrollTo(0, 0);
@@ -350,7 +350,9 @@ async function viewToday() {
       <h1>${esc(td.date_label)}</h1>
       <div class="meta">${ahead} thing${ahead === 1 ? '' : 's'} ahead<span class="dot">·</span>${behind} from the past<span class="dot">·</span>active ${td.stats.active_days_14} of the last 14 days</div>
     </div></div>
+    <div id="start"></div>
     <div id="today-composer"></div>
+    <div id="inbox"></div>
     ${questionHTML(td.question)}
     <div id="pull"></div>
     <div id="deck"></div>
@@ -366,6 +368,8 @@ async function viewToday() {
   state.deck = td.deck; state.deckRest = false;
   renderDeck();
   renderPile(td.pile);
+  renderStart(td.welcome);
+  renderInbox(td.inbox);
   bindQuestion();
 }
 async function refreshFaces() {
@@ -591,6 +595,38 @@ function pileRow(it) {
       <button class="btn small good" data-act="pile" data-id="${it.id}" data-action="read">✓ Read it</button>
       <button class="btn small" data-act="pile" data-id="${it.id}" data-action="shelve">Shelve it</button>
       <button class="btn small ghost" data-act="pile-comment" data-id="${it.id}">Comment</button></div></div>`;
+}
+// First run: where things are and how to start. Put away with "Got it".
+function renderStart(w) {
+  const el = $('#start');
+  if (!el) return;
+  if (!w) { el.innerHTML = ''; return; }
+  el.innerHTML = `<section class="listen start" aria-labelledby="start-h">
+    <div class="listen-head"><span class="glyph" aria-hidden="true">✦</span><h2 id="start-h">Welcome to Memodr</h2></div>
+    <ol class="start-steps">
+      <li><b>Write anything in the box below</b> and press Save. Memodr keeps it, and brings it back when it matters:
+        a year from now, or on the day you said. Try <code>todo: call Sam by friday</code> or <code>future me in 6 months: how's the new job?</code></li>
+      <li><b>Bring in what you've already written.</b> Put text, markdown${w.pdf_ok ? ' or PDF' : ''} files in your Inbox folder, then come back here and press <i>Bring them in</i>.
+        Each one lands on the date it was written.
+        <div class="start-path"><button class="btn small" data-act="inbox-open">Open the Inbox folder</button> <span class="muted">${esc(w.inbox)}</span></div></li>
+      <li><b>Everything stays on this computer</b>, in one file: <span class="muted">${esc(w.brain_file)}</span>. Copy that file to back up.</li>
+      <li><b>On your phone too?</b> The <a href="#/doors">Doors</a> page shows how.</li>
+    </ol>
+    <div class="actions"><button class="btn small primary" data-act="welcome-done">Got it</button></div></section>`;
+}
+// Files dropped in the Inbox folder, waiting to come in.
+function renderInbox(w) {
+  const el = $('#inbox');
+  if (!el) return;
+  if (!w || (!w.waiting && !w.cannot_n)) { el.innerHTML = ''; return; }
+  const n = w.waiting, more = n - w.names.length;
+  el.innerHTML = `<section class="listen inbox" aria-labelledby="inbox-h">
+    <div class="listen-head"><span class="glyph" aria-hidden="true">⇩</span><h2 id="inbox-h">Inbox</h2><span class="count">${n}</span></div>
+    ${n ? `<p class="inbox-names">${w.names.map(esc).join(' · ')}${more > 0 ? ` and ${more} more` : ''}</p>` : ''}
+    ${w.cannot_n ? `<p class="muted inbox-cannot">${w.cannot_n} file${w.cannot_n === 1 ? '' : 's'} Memodr can't read yet (${w.cannot.map(esc).join(', ')}).
+      It reads text and markdown files${w.pdf_ok ? ' and PDFs' : ', and PDFs once the free tool poppler is installed (see the README)'}.</p>` : ''}
+    <div class="actions">${n ? `<button class="btn small primary" data-act="inbox-in">Bring ${n === 1 ? 'it' : 'them'} in</button>` : ''}
+      <button class="btn small ghost" data-act="inbox-open">Open the folder</button></div></section>`;
 }
 function renderPile(p) {
   const el = $('#toread');
@@ -1139,6 +1175,16 @@ document.addEventListener('click', async (ev) => {
         break;
       }
       case 'pile-done': dropPile(el.closest('.pile-item')); break;
+      case 'inbox-in': {
+        el.disabled = true; el.textContent = 'Bringing them in…';
+        const res = await api('/api/inbox', { body: { action: 'bring_in' } });
+        toast(res.message);
+        renderInbox(res.inbox);
+        refreshFaces().catch(() => {});
+        break;
+      }
+      case 'inbox-open': toast((await api('/api/inbox', { body: { action: 'reveal' } })).message); break;
+      case 'welcome-done': await api('/api/welcome/done', { body: {} }); renderStart(null); break;
       case 'deck-none': renderDeck(await api('/api/deck/now', { body: { action: 'none' } })); break;
       case 'deck-next': state.deckRest = false; renderDeck(); break;
       case 'deck-rest': state.deckRest = true; renderDeck(); break;

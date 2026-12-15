@@ -597,3 +597,11 @@ button.link:hover { color: var(--ink); text-decoration-color: currentColor; }
 .toread .ep-title .link { font: inherit; text-align: left; color: inherit; }
 .toread .ep-title .ext { color: var(--ink-3); text-decoration: none; font-size: 14px; }
 .toread .pile-why { font-size: 13.5px; line-height: 1.45; color: var(--ink-2); margin-top: 3px; max-width: 70ch; }
+
+/* First run and the Inbox */
+.start .start-steps { margin: 6px 0 4px; padding-left: 20px; display: grid; gap: 10px; font-size: 15px; line-height: 1.5; }
+.start .start-steps code { font-size: 13px; background: var(--bg); padding: 1px 5px; border-radius: 6px; }
+.start .start-path { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; word-break: break-all; }
+.start .actions, .inbox .actions { display: flex; gap: 8px; padding: 6px 0 14px; flex-wrap: wrap; }
+.inbox .inbox-names { font: 16px/1.4 var(--serif); margin: 6px 0; }
+.inbox .inbox-cannot { font-size: 13px; margin: 4px 0; }

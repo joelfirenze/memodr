@@ -12,6 +12,7 @@
   memodr follow "show name" | FEED_URL [--pick N]      memodr unfollow SHOW_ID     memodr shows
   memodr listen                                         (new episodes waiting for an answer)
   memodr listen EPISODE_ID played|later|skip            (played → into Memodr today; later → asks again in 3 days)
+  memodr inbox [in|open]                                (files dropped in library/inbox/: see them, bring them in, open the folder)
   memodr deck                                           (the reading deck: today's card, points, badges, reading map)
   memodr deck CARD_ID read 2014|2010s|finished|reading|still|dropped|not_read|later [--comment "…"]
   memodr deck CARD_ID comment "what you make of it"     (commentary on a book, kept with it in Memodr)
@@ -67,6 +68,7 @@ def main(argv: list[str] | None = None) -> None:
     sp.add_argument("--port", type=int, default=int(os.environ.get("MEMODR_PORT", 8765)))
     sp.add_argument("--lan", action="store_true", help="let phones/tablets on your Wi-Fi connect (with pairing key)")
     sp.add_argument("--llm", action="store_true", help="use Claude for enrichment and synthesised answers")
+    sp.add_argument("--open", action="store_true", help="open Memodr in your browser once it's running")
 
     a = sub.add_parser("add", parents=[common], help="capture a thought")
     a.add_argument("text", nargs="*")
@@ -122,6 +124,8 @@ def main(argv: list[str] | None = None) -> None:
     dk.add_argument("--by", help="the author, with 'deck now'")
     dk.add_argument("--line", help="what stuck from it, in a line")
     dk.add_argument("--comment", help="commentary on the book, kept with it")
+    ib = sub.add_parser("inbox", parents=[common], help="the Inbox folder: see what's waiting, bring it in, open the folder")
+    ib.add_argument("action", nargs="?", choices=["in", "open"], help="in: bring new files in · open: show the folder")
     pl = sub.add_parser("pile", parents=[common], help="the To read pile: see it, read or shelve things, line things up")
     pl.add_argument("id", nargs="?", help="an item id, or 'add'")
     pl.add_argument("answer", nargs="*", help="read, shelve, back, or comment TEXT; after 'add', entry ids")
@@ -147,7 +151,7 @@ def main(argv: list[str] | None = None) -> None:
         from .llm import make_llm
         from .server import serve
         brain = open_brain(args, llm=make_llm(args.llm))
-        serve(brain, port=args.port, lan=args.lan, demo=args.demo)
+        serve(brain, port=args.port, lan=args.lan, demo=args.demo, open_browser=args.open)
         return
 
     if args.cmd == "seed":
@@ -339,6 +343,23 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "threads":
         from . import reading
         print(render.threads(reading.threads(brain), style))
+    elif args.cmd == "inbox":
+        from . import inbox
+        if args.action == "in":
+            res = inbox.bring_in(brain)
+            print(res["message"])
+            for f in res["failed"]:
+                print(f"  couldn't read {f['file']}: {f['why']}")
+        elif args.action == "open":
+            print(inbox.reveal(brain)["message"])
+        else:
+            w = inbox.summary(brain)
+            print(f"Inbox: {w['folder']}")
+            print(f"{w['waiting']} new file{'s' if w['waiting'] != 1 else ''} to bring in" + (": " + ", ".join(w["names"]) if w["names"] else "")
+                  + (f". Bring {'them' if w['waiting'] != 1 else 'it'} in with: memodr inbox in" if w["waiting"] else ""))
+            if w["cannot_n"]:
+                print(f"{w['cannot_n']} it can't read yet: {', '.join(w['cannot'])}"
+                      + ("" if w["pdf_ok"] else " (PDFs need poppler: brew install poppler)"))
     elif args.cmd == "pile":
         from . import reading
         try:

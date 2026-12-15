@@ -1,0 +1,56 @@
+MEMODR: START HERE
+==================
+
+Memodr is a second brain that looks both ways. It brings back what you wrote a week,
+a month or a year ago, and keeps track of what you promised, predicted and want to
+tell your future self. It runs on your own computer. No account, nothing to pay.
+
+
+GETTING STARTED (about 2 minutes)
+
+1. Put this folder where you want to keep it, for example in Documents.
+   You can rename it "Memodr". Everything Memodr keeps will live inside it.
+
+2. Double-click "Start Memodr".
+     Mac:      Start Memodr.command
+     Windows:  Start Memodr.bat
+
+   Mac, the first time only: macOS may say it can't check the file. Right-click
+   "Start Memodr.command", choose Open, then Open again. (On newer Macs: open
+   System Settings > Privacy & Security, scroll down and click "Open Anyway".)
+
+   If Python isn't on your computer yet, the window says how to get it (free),
+   and opens the page. Install it, then double-click "Start Memodr" again.
+
+3. Memodr opens in your web browser, with a short welcome. That's it: start writing.
+
+   Leave the small black window open while you use Memodr. Closing it stops Memodr.
+   Next time, just double-click "Start Memodr" again.
+
+
+WHERE YOUR THINGS ARE
+
+  library/inbox/     your Inbox. Drop text, markdown or PDF files in here (things you've
+                     written before), then press "Bring them in" on Memodr's Today page.
+                     Each lands on the date it was written. The welcome card has a button
+                     that opens this folder for you.
+
+  data/memodr.db     your brain: everything you write, in one file. Copy it to back up.
+
+
+THINGS TO TRY IN THE WRITING BOX
+
+  todo: call Sam by friday                    a reminder, due Friday
+  predict: I finish the book 70% by june      a prediction Memodr will ask you to grade
+  future me in 6 months: how's the new job?   a letter that stays sealed until then
+  decided: take the job                       comes back in 90 days: was it right?
+  #tags and @people                           to find things later
+
+
+ON YOUR PHONE
+
+  See the Doors page in Memodr. Your phone and computer need to be on the same Wi-Fi.
+
+
+Questions, ideas, problems: https://github.com/joelfirenze/memodr
+More detail: README.md and docs/how-it-works.md

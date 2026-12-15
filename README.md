@@ -6,9 +6,26 @@ If Memodr is useful to you, you can [buy me a coffee](https://buymeacoffee.com/j
 
 Why it's built this way: [DESIGN.md](DESIGN.md). How it works, from capture to what comes back: [docs/how-it-works.md](docs/how-it-works.md).
 
-## Run it
+## Get started (no coding needed)
 
-Requires Python 3.10+. No other dependencies.
+1. **Download it.** On this page, click the green **Code** button, then **Download ZIP**. Unzip it.
+2. **Put the folder where you want to keep it**, for example in Documents, and rename it `Memodr` if you like. Everything Memodr keeps lives inside it.
+3. **Double-click `Start Memodr`**: `Start Memodr.command` on a Mac, `Start Memodr.bat` on Windows.
+   - *Mac, first time only:* if macOS says it can't check the file, right-click it, choose **Open**, then **Open** again (on newer Macs: System Settings → Privacy & Security → **Open Anyway**).
+   - If Python isn't installed yet, the window tells you how to get it (free) and opens the page. Install it, then double-click `Start Memodr` again.
+4. **Memodr opens in your browser** with a short welcome. Start writing.
+
+Leave the small window open while you use Memodr; closing it stops Memodr. Next time, double-click `Start Memodr` again.
+
+**Where your things are:**
+- `library/inbox/`: your **Inbox**. Drop text, markdown or PDF files there (things you've already written) and press *Bring them in* on the Today page. Each lands on the date it was written. The welcome card has a button that opens the folder.
+- `data/memodr.db`: your brain, all in one file. Copy it to back up.
+
+[START HERE.txt](START%20HERE.txt) has the same steps, plus things to try.
+
+## Run it from a terminal
+
+Requires Python 3.9+. No other dependencies.
 
 ```bash
 bin/memodr serve --demo

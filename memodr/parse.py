@@ -22,6 +22,11 @@ MONTHS = ["january", "february", "march", "april", "may", "june", "july",
           "august", "september", "october", "november", "december"]
 MONTH_ABBR = {m[:3]: i + 1 for i, m in enumerate(MONTHS)}
 
+def dfmt(d, fmt: str) -> str:
+    """strftime with %-d (day without a leading zero) on every system: Windows has no %-d."""
+    return d.strftime(fmt.replace("%-d", str(d.day)))
+
+
 TAG_RE = re.compile(r"(?<![\w&])#([A-Za-z][\w-]*)")
 PERSON_RE = re.compile(r"(?<![\w.])@([A-Za-z][\w-]*)")
 URL_RE = re.compile(r"https?://\S+")
