@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fbf8f3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Memodr">
+  <title>Memodr</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-512.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="rail" aria-label="Main">
+      <a class="brand" href="#/today" aria-label="Memodr, today">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#memodr-mark"/></svg>
+        <span>Memodr</span>
+      </a>
+      <button class="capture-btn" data-act="compose">
+        <span aria-hidden="true">＋</span> Capture <kbd>N</kbd>
+      </button>
+      <nav class="nav">
+        <a href="#/today" data-nav="today"><span class="ni" aria-hidden="true">◐</span>Today</a>
+        <a href="#/past" data-nav="past"><span class="ni" aria-hidden="true">↺</span>Past</a>
+        <a href="#/ahead" data-nav="ahead"><span class="ni" aria-hidden="true">→</span>Ahead</a>
+        <a href="#/ask" data-nav="ask"><span class="ni" aria-hidden="true">?</span>Ask</a>
+        <a href="#/insights" data-nav="insights"><span class="ni" aria-hidden="true">◔</span>Insights</a>
+        <a href="#/doors" data-nav="doors"><span class="ni" aria-hidden="true">⌂</span>Doors</a>
+      </nav>
+      <div class="rail-foot" id="rail-foot"></div>
+    </aside>
+
+    <header class="topbar">
+      <a class="brand" href="#/today" aria-label="Memodr, today">
+        <svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><use href="#memodr-mark"/></svg>
+        <span>Memodr</span>
+      </a>
+      <span class="sync" id="sync" hidden></span>
+      <a class="icon-link" href="#/doors" aria-label="Doors: connect devices">⌂</a>
+    </header>
+
+    <main id="view" tabindex="-1"></main>
+  </div>
+
+  <nav class="tabbar" aria-label="Main">
+    <a href="#/today" data-nav="today"><span aria-hidden="true">◐</span>Today</a>
+    <a href="#/past" data-nav="past"><span aria-hidden="true">↺</span>Past</a>
+    <button class="tab-capture" data-act="compose" aria-label="Capture">＋</button>
+    <a href="#/ahead" data-nav="ahead"><span aria-hidden="true">→</span>Ahead</a>
+    <a href="#/ask" data-nav="ask"><span aria-hidden="true">?</span>Ask</a>
+  </nav>
+
+  <!-- capture sheet (used everywhere except the inline composer on Today) -->
+  <div class="scrim" id="scrim" hidden></div>
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <h2 id="sheet-title" class="sheet-title">Capture</h2>
+    <div id="sheet-ref"></div>
+    <div id="sheet-composer"></div>
+  </section>
+
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Entry" hidden></aside>
+  <div class="tooltip" id="tooltip" role="status" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <section class="pair" id="pair" role="dialog" aria-modal="true" aria-labelledby="pair-title" hidden>
+    <form class="pair-card" id="pair-form">
+      <svg class="mark big" viewBox="0 0 64 64" aria-hidden="true"><use href="#memodr-mark"/></svg>
+      <h2 id="pair-title">Pair this device</h2>
+      <p>Enter the pairing key printed in the terminal where Memodr is running (also under <b>Doors</b> on that computer).</p>
+      <input id="pair-key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="pairing key" required>
+      <button class="btn primary" type="submit">Pair</button>
+    </form>
+  </section>
+
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="memodr-mark" viewBox="0 0 64 64">
+        <path d="M32 4a28 28 0 0 0 0 56z" fill="var(--back)"/>
+        <path d="M32 4a28 28 0 0 1 0 56z" fill="var(--ahead)"/>
+        <rect x="30.5" y="10" width="3" height="44" rx="1.5" fill="var(--bg)"/>
+        <circle cx="20" cy="27" r="3.2" fill="var(--bg)"/>
+        <circle cx="44" cy="27" r="3.2" fill="var(--bg)"/>
+      </symbol>
+    </defs>
+  </svg>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

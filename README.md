@@ -1,0 +1,98 @@
+# Memodr
+
+A prototype second brain that looks **back** (echoes, recall, patterns) and **ahead** (open loops, predictions, letters to your future self), reachable from any device.
+
+Why it's built this way: [DESIGN.md](DESIGN.md). How it works, from capture to what comes back: [docs/how-it-works.md](docs/how-it-works.md).
+
+## Run it
+
+Requires Python 3.10+. No other dependencies.
+
+```bash
+bin/memodr serve --demo
+```
+
+Open http://localhost:8765. `--demo` uses a brain seeded with a year of sample life, so every feature has something to show. Drop `--demo` to start your own, empty brain in `data/memodr.db`.
+
+| Flag | Does |
+|---|---|
+| `--lan` | Lets phones and tablets on your Wi-Fi connect. They pair once with a key printed in the terminal. |
+| `--llm` | Uses Claude to find implicit commitments and forecasts, and to write cited answers in Ask. Needs `pip install anthropic` plus `ant auth login` or `ANTHROPIC_API_KEY`. Each capture becomes one API call. |
+| `--port N` | Picks another port. |
+
+## The doors
+
+Everything writes to one SQLite file.
+
+| Door | How |
+|---|---|
+| **Browser** (desktop) | The full app. Press `N` anywhere to capture, `/` to search. |
+| **Phone / tablet** | `serve --lan`, open the LAN address, enter the key, then *Add to Home Screen*. Captures made offline queue on the device and sync with their original time. |
+| **Terminal** | `bin/memodr add "need to call mum by friday #family"`, `bin/memodr today`, `bin/memodr ask "what was I doing a year ago?"`, `bin/memodr ahead`, `bin/memodr done 12` |
+| **Claude** (MCP) | `claude mcp add memodr -- "$PWD/bin/memodr" mcp` (add `--demo` to try it on sample data). Tools: `remember`, `recall`, `look_back`, `today_brief`, `look_ahead`, `update_loop`, `grade_prediction`, `listening`, `mark_episode`, `reading_deck`, `answer_reading_card`, `reading_now`, `threads`, `to_read`, `answer_to_read`. |
+| **Any web page** | The bookmarklet on the Doors page captures the current page's title and link. |
+| **iOS Share Sheet / Shortcuts** | POST plain text to `/api/capture` with the `X-Memodr-Key` header (recipe on the Doors page). |
+| **macOS notification** | `bin/memodr today --notify`. Schedule it with cron or launchd for a morning nudge. |
+| **Past writing** | `bin/memodr import FOLDER --source medium --tag open-source-futures`: markdown files (front matter optional) become **articles** at their original dates. They aren't parsed for loops or predictions, they show as title + opening lines, and open in full. Re-running skips what's already there. |
+| **Reading** | `bin/memodr books library/reading/source/*`: reading-app libraries (a Google Play Books export, and the Kindle library page copied whole from read.amazon.com/kindle-library) become one markdown note per book you opened, in `library/reading/books/`, and each comes into Memodr as a **book** on the day you last had it open, with how far you got and the store's description. Books you never opened, and Kindle books (that page has no dates), stay out and are listed in `library/reading/README.md`. Re-running skips books already there. |
+| **Foresight reports** | `bin/memodr reports library/foresight-reports/catalogue.json` brings in every report listed in the catalogue: NIC Global Trends (1997–2021), ESPAS and the European Commission's Strategic Foresight Reports, the Centre for Strategic Futures (Driving Forces cards, the Foresight series, Conversations for the Future), and *After the NIC*: the later think-tank foresight of the people who wrote Global Trends (Burrows, Manning, Fingar, Hutchings, Treverton, Cooper, Schoonover, Sikorsky, Langan-Riekhof). Each is kept as published in `source/`, as text in `reports/`, and in Memodr on the day it came out. Text comes out with poppler's `pdftotext`; decks that are pictures of text are read with `tesseract`. Re-running it updates the text of reports already there. |
+| **Podcasts** | `bin/memodr follow "show name"` (or a feed address) follows a show. New episodes appear on Today under *Did you listen?* until you answer: *Played it* puts the episode in Memodr that day, *Not yet* asks again in 3 days, *Not for me* stops asking. Also `bin/memodr listen`, `bin/memodr shows`, and the `listening` / `mark_episode` MCP tools. Feeds refresh every few hours while `memodr serve` runs. |
+| **Your own work (PDFs)** | Decks, essays and collections you made, kept in `library/own-work/source/` with their text as notes beside them (`bin/memodr import library/own-work --source own-work`). They come in as your **articles** on the day you made them, and *Open the PDF* opens the original. Memodr serves originals from `library/` at `/library/…`, only to the computer it runs on. New material goes in `library/inbox/` first. |
+| **Claude chats** | `bin/memodr import library/claude-chats --kind chat --source claude`: conversations with Claude, one markdown file each (front matter: `title`, `date`, `url`, `tags`), come in whole on the day you had them, as **chats**: not parsed for loops, and linked to what's near them in time and meaning. `library/claude-chats/` holds the AI ones so far: claude.ai chats from the March 2026 export, and Claude's own summaries of Claude Code sessions. |
+| **Reading deck** | A card a day on Today about a book in your life: one from the shelves at home (`library/reading/favourite-shelves.md`), your Kindle library, or a Play Books book you never finished. *Have you read it? When, roughly?* A year, a decade or *this year* puts it into Memodr on that date, so the reading map fills in; Every card has a space for commentary, before or after you answer: it's kept in Memodr as a dated thought on the book (and if the book isn't dated yet, it joins the book when it is). Every week it asks what you're reading now, and two weeks later how it's going. Points, levels (Browser to Keeper of the Long Now), creature badges, and a streak the Streak Fairy forgives a missed day of. *Ask me another day* is always fine. Also `bin/memodr deck`, `bin/memodr deck 12 read 2014 --line "…"`, `bin/memodr deck now "Title" --by "Author"`, `bin/memodr deck 12 comment "…"`. |
+| **To read** | Lists of things lined up on Today, each with *Read it*, *Shelve it* and a comment: reports already in Memodr, or a course's readings, in course order. Reading one puts it into Memodr that day (with your comment); shelving takes it off the pile. `bin/memodr pile`, `bin/memodr pile 7 read --comment "…"`, `bin/memodr pile 7 shelve`; line things up with `bin/memodr pile add --list library/to-read/FILE.json` (a list: `series`, `why`, `items` of `title`, `url`, `author`), `bin/memodr pile add --tag TAG`, or `"to_read": true` on a report in the foresight catalogue. Reading from the pile counts in the deck's points, and earns the Far-Sighted Eagle. |
+| **Threads** | *A thread to pull* on Today, and `bin/memodr threads`: directions to think in, drawn from across what you've read, written and heard. Your own forecasts that have come due (or are still open), report horizons that have arrived, two things years apart that circle the same idea, a CSF Driving Forces card laid next to a book, one Causal Lens to look through, a waiting book close to what you keep coming back to. A new set each day; *Think it through* writes a reflection. |
+
+## What you can write
+
+Plain text. Structure is inferred; these forms are guaranteed:
+
+| You write | Memodr does |
+|---|---|
+| `#tag`, `@person` | Indexes it, links it to related entries across time |
+| `todo: …`, `need to …`, `remember to …`, `should …` (`I'll …` only with a date) | Opens a **loop**. Dates: *today, tomorrow, by friday, next friday, on 20 dec, in 2 weeks, end of month* |
+| `predict: … 70% by june` (or `bet:`, `I predict …`) | A **prediction**. It asks you to grade it when the date comes, and tracks your calibration (Brier score) |
+| `future me in 6 months: …` (or `dear future me, …`) | A **sealed letter**, hidden everywhere (search, timeline, Ask) until it opens |
+| `decided: …` | Schedules a **decision review** in 90 days |
+| `#keep` | Resurfaces it in a week, then at growing intervals |
+| `#private` / `#noresurface` | Never shown as an echo or forgotten note |
+
+## What comes back
+
+The **Today** page is finite and ends with "That's everything for today":
+
+- **Ahead:** letters opening today, predictions to grade, loops due or overdue, what's coming in the next week.
+- **Back:** echoes from 1 week, 1/3/6 months, and 1 and 2 years ago, plus the nearest anniversary further back ("Four years ago today"); notes you asked to see again; one forgotten note (or a book you were reading) weighted toward what you're writing about now; loops nobody has touched in 3 weeks ("still care?").
+- **One question a day**, drawn from your own patterns (a tag spiking, a person who keeps coming up) or the day of the week. Your answer becomes an entry.
+
+## Layout
+
+```
+bin/memodr           entry point (python3 -m memodr)
+memodr/parse.py      rules: text → tags, people, loops, predictions, letters, decisions
+memodr/brain.py      SQLite store + time engine (today, horizon, echoes, resurfacing, insights)
+memodr/textsim.py    TF-IDF similarity for connections and search (swap for embeddings later)
+memodr/llm.py        optional Claude enrichment and answers
+memodr/server.py     HTTP API + static web app, pairing key for other devices
+memodr/mcp_server.py MCP server over stdio
+memodr/cli.py        terminal commands
+memodr/importer.py   markdown folders → articles at their original dates
+memodr/books.py      reading-app exports → book notes and the reading index (Play Books, Kindle)
+memodr/podcasts.py   follow shows by RSS; ask about each new episode until answered
+memodr/reports.py    foresight reports: PDF and web text → notes and Memodr entries on their publication dates
+memodr/reading.py    the reading deck (cards, commentary, points, streaks, badges, reading map), the To read pile, and threads
+memodr/seed.py       demo data, generated relative to today
+web/                the app: vanilla JS, no build step, installable (PWA manifest)
+tests/              python3 -m unittest discover -s tests -t .
+library/            saved writing (Open Source Futures, from Medium) and reading/ (your books) as markdown
+notes/              standalone notes, e.g. Causal Lens Analysis
+```
+
+`data/` holds your brain and the pairing key, and is git-ignored.
+
+## Known limits of the prototype
+
+- The pairing key is the only protection, over plain HTTP on your LAN. For use away from home, put it behind Tailscale rather than exposing the port.
+- Connections and search use TF-IDF, not embeddings: good at shared words, weak at shared meaning.
+- No sync between multiple servers: one machine holds the brain.
+- The service worker (offline app shell) is standard code but untested here, because the in-app preview browser refuses service workers. The offline capture queue does not depend on it and was tested.

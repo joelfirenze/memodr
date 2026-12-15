@@ -1,0 +1,4 @@
+#!/bin/sh
+# Memodr entry point: bin/memodr <command>   (see README.md)
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$DIR${PYTHONPATH:+:$PYTHONPATH}" exec python3 -m memodr "$@"

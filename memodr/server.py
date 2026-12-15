@@ -1,0 +1,301 @@
+"""HTTP server: serves the web app and a small JSON API. Standard library only.
+
+Security model (prototype): requests from this machine need no key; requests from
+other devices (phone on the same Wi-Fi) must send the pairing key in X-Memodr-Key.
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import mimetypes
+import re
+import secrets
+import socket
+import sys
+import threading
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+from . import podcasts, reading
+from .brain import Brain
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "web"
+LIBRARY = ROOT / "library"
+ORIGINALS = {".pdf", ".html", ".htm", ".md", ".txt", ".epub"}  # what /library/ will hand back
+LOCAL = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+
+def lan_ip() -> str | None:
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))  # no packets are sent; this just picks the outbound interface
+            return s.getsockname()[0]
+    except OSError:
+        return None
+
+
+def load_key(data_dir: Path) -> str:
+    path = data_dir / "pairing-key.txt"
+    if not path.exists():
+        path.write_text(secrets.token_urlsafe(9))
+        path.chmod(0o600)
+    return path.read_text().strip()
+
+
+def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
+    routes: list[tuple[str, re.Pattern, callable]] = []
+
+    def route(method: str, pattern: str):
+        def deco(fn):
+            routes.append((method, re.compile(f"^{pattern}$"), fn))
+            return fn
+        return deco
+
+    # ── API ──
+    @route("GET", "/api/health")
+    def health(h, body, q):
+        return {"ok": True, "name": "memodr", "llm": brain.llm is not None, "demo": demo}
+
+    @route("GET", "/api/today")
+    def today(h, body, q):
+        return brain.today()
+
+    @route("GET", "/api/horizon")
+    def horizon(h, body, q):
+        return brain.horizon()
+
+    @route("GET", "/api/timeline")
+    def timeline(h, body, q):
+        return brain.timeline(before=q.get("before"), limit=int(q.get("limit", 60)), tag=q.get("tag"),
+                              start=q.get("start"), end=q.get("end"))
+
+    @route("GET", "/api/activity")
+    def activity(h, body, q):
+        return brain.activity()
+
+    @route("GET", r"/api/entries/(\d+)")
+    def entry(h, body, q, eid):
+        e = brain.entry(int(eid))
+        if not e:
+            raise KeyError("not found")
+        return e
+
+    @route("GET", "/api/search")
+    def search(h, body, q):
+        return {"results": brain.search(q.get("q", ""), limit=int(q.get("limit", 30)))}
+
+    @route("GET", "/api/insights")
+    def insights(h, body, q):
+        return brain.insights()
+
+    @route("GET", "/api/export")
+    def export(h, body, q):
+        return brain.export()
+
+    @route("GET", "/api/doors")
+    def doors(h, body, q):
+        ip = lan_ip()
+        local = h.client_address[0] in LOCAL
+        cmd = str(ROOT / 'bin' / 'memodr')
+        return {
+            "port": port, "lan": lan, "lan_url": f"http://{ip}:{port}" if ip and lan else None,
+            "local_url": f"http://localhost:{port}", "key": key if local else None,
+            "cli": cmd, "root": str(ROOT), "mcp": f"claude mcp add memodr -- {cmd} mcp" + (" --demo" if demo else ""),
+            "llm": brain.llm is not None, "demo": demo,
+        }
+
+    @route("POST", "/api/capture")
+    def capture(h, body, q):
+        when = None
+        if body.get("created_at"):  # captures queued offline keep the time they were written
+            try:
+                when = min(datetime.fromisoformat(str(body["created_at"])[:19]), datetime.now())
+            except ValueError:
+                when = None
+        ref = body.get("ref_id")
+        return brain.capture(body.get("text", ""), source=str(body.get("source", "web"))[:20],
+                             ref_id=int(ref) if ref else None, kind=body.get("kind"), now=when)
+
+    @route("POST", "/api/question")
+    def question(h, body, q):
+        return brain.answer_question(body.get("text", ""), source=body.get("source", "web")[:20])
+
+    @route("POST", "/api/ask")
+    def ask(h, body, q):
+        return brain.ask(body.get("q", ""))
+
+    @route("POST", r"/api/loops/(\d+)")
+    def loop(h, body, q, lid):
+        return brain.act_loop(int(lid), body.get("action", ""), days=body.get("days"))
+
+    @route("POST", r"/api/predictions/(\d+)")
+    def predict(h, body, q, pid):
+        return brain.resolve_prediction(int(pid), body.get("outcome"))
+
+    @route("POST", r"/api/capsules/(\d+)/open")
+    def open_capsule(h, body, q, cid):
+        return brain.open_capsule(int(cid))
+
+    @route("POST", r"/api/entries/(\d+)/resurface")
+    def resurface(h, body, q, eid):
+        return brain.resurface(int(eid), body.get("action", ""))
+
+    @route("GET", "/api/shows")
+    def list_shows(h, body, q):
+        return {"shows": podcasts.shows(brain), **podcasts.waiting(brain)}
+
+    @route("POST", "/api/shows")
+    def follow_show(h, body, q):
+        feed = str(body.get("feed") or "").strip()
+        try:
+            if not feed:
+                found = podcasts.lookup(str(body.get("name") or "").strip())
+                if not found:
+                    raise KeyError("no show found by that name")
+                feed = found[0]["feed"]
+            return podcasts.follow(brain, feed)
+        except OSError as e:
+            raise ValueError(f"couldn't reach that feed ({e})") from None
+
+    @route("POST", r"/api/shows/(\d+)/unfollow")
+    def unfollow_show(h, body, q, sid):
+        return podcasts.unfollow(brain, int(sid))
+
+    @route("POST", r"/api/episodes/(\d+)")
+    def episode(h, body, q, eid):
+        return podcasts.answer(brain, int(eid), str(body.get("action", "")))
+
+    @route("GET", "/api/deck")
+    def get_deck(h, body, q):
+        return {"deck": reading.deck(brain), "threads": reading.threads(brain)}
+
+    @route("POST", "/api/deck/now")
+    def deck_now(h, body, q):
+        if body.get("action") == "none":
+            return reading.nothing_new(brain)
+        return reading.add_now(brain, str(body.get("title") or ""), str(body.get("author") or ""))
+
+    @route("POST", r"/api/deck/(\d+)")
+    def deck_card(h, body, q, cid):
+        return reading.answer(brain, int(cid), str(body.get("action", "")), when=body.get("when") or None,
+                              line=body.get("line") or None, comment=str(body.get("comment") or "") or None)
+
+    @route("GET", "/api/pile")
+    def get_pile(h, body, q):
+        return reading.pile(brain, status=q.get("status") or "waiting")
+
+    @route("POST", r"/api/pile/(\d+)")
+    def pile_item(h, body, q, pid):
+        return reading.pile_answer(brain, int(pid), str(body.get("action", "")), comment=str(body.get("comment") or "") or None)
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "Memodr/0.1"
+
+        def log_message(self, fmt, *args):  # quieter logs: API calls only
+            if "/api/" in (args[0] if args else ""):
+                sys.stderr.write(f"  {self.address_string()} {fmt % args}\n")
+
+        def _send(self, status: int, payload, ctype="application/json; charset=utf-8"):
+            data = payload if isinstance(payload, bytes) else json.dumps(payload, default=str).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorised(self) -> bool:
+            if self.client_address[0] in LOCAL:
+                return True
+            given = self.headers.get("X-Memodr-Key") or self.headers.get("X-Janus-Key", "")  # Shortcuts made before the rename
+            return bool(given) and hmac.compare_digest(given, key)
+
+        def _body(self) -> dict:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not n:
+                return {}
+            raw = self.rfile.read(min(n, 1_000_000)).decode("utf-8", "replace")
+            ctype = self.headers.get("Content-Type", "")
+            if "json" in ctype:
+                return json.loads(raw or "{}")
+            if "form" in ctype:
+                return {k: v[0] for k, v in parse_qs(raw).items()}
+            return {"text": raw}  # text/plain from iOS Shortcuts, curl, etc.
+
+        def _dispatch(self, method: str):
+            url = urlparse(self.path)
+            if url.path.startswith("/library/") and method == "GET":
+                return self._original(unquote(url.path[len("/library/"):]))
+            if not url.path.startswith("/api/"):
+                return self._static(url.path) if method == "GET" else self._send(405, {"error": "method"})
+            if not self._authorised():
+                return self._send(401, {"error": "pair this device: enter the key shown on the computer running Memodr"})
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            for m, pat, fn in routes:
+                match = pat.match(url.path)
+                if m == method and match:
+                    try:
+                        body = self._body() if method == "POST" else {}
+                        return self._send(200, fn(self, body, q, *match.groups()))
+                    except KeyError as e:
+                        return self._send(404, {"error": str(e)})
+                    except PermissionError as e:
+                        return self._send(403, {"error": str(e)})
+                    except (ValueError, json.JSONDecodeError) as e:
+                        return self._send(400, {"error": str(e)})
+            return self._send(404, {"error": "no such endpoint"})
+
+        def _original(self, rel: str):
+            """A saved original (a PDF of your own work, a report) from library/, on this computer only:
+            a link can't carry the pairing key, so other devices don't get the files."""
+            if self.client_address[0] not in LOCAL:
+                return self._send(403, {"error": "originals open only on the computer running Memodr"})
+            target = (LIBRARY / rel).resolve()
+            if LIBRARY not in target.parents or not target.is_file() or target.suffix.lower() not in ORIGINALS:
+                return self._send(404, {"error": "no such file in the library"})
+            self._send(200, target.read_bytes(), mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+
+        def _static(self, path: str):
+            rel = "index.html" if path in ("/", "") else path.lstrip("/")
+            target = (WEB / rel).resolve()
+            if WEB not in target.parents or not target.is_file():
+                target = WEB / "index.html"  # SPA fallback
+            ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if target.suffix == ".webmanifest":
+                ctype = "application/manifest+json"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/manifest+json"):
+                ctype += "; charset=utf-8"
+            self._send(200, target.read_bytes(), ctype)
+
+        def do_GET(self):
+            self._dispatch("GET")
+
+        def do_POST(self):
+            self._dispatch("POST")
+
+    return Handler
+
+
+def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False) -> None:
+    key = load_key(brain.path.parent)
+    host = "0.0.0.0" if lan else "127.0.0.1"
+    httpd = ThreadingHTTPServer((host, port), make_handler(brain, key, port, lan, demo))
+    threading.Thread(target=podcasts.keep_fresh, args=(brain,), daemon=True).start()  # new episodes, every few hours
+    ip = lan_ip()
+    print(f"\n  Memodr is awake {'(demo brain)' if demo else ''}")
+    print(f"  ├─ this computer   http://localhost:{port}")
+    if lan and ip:
+        print(f"  ├─ phone / tablet  http://{ip}:{port}   (same Wi-Fi)")
+        print(f"  ├─ pairing key     {key}")
+    else:
+        print("  ├─ other devices   restart with --lan to open it to your Wi-Fi")
+    print(f"  ├─ brain file      {brain.path}")
+    print(f"  └─ Claude          {'on: enrichment and synthesised answers' if brain.llm else 'off (start with --llm to enable)'}\n")
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        print("\n  Memodr is asleep.")
