@@ -53,7 +53,7 @@ The importers that feed them:
 | Importer | Reads | Becomes |
 |---|---|---|
 | `memodr import FOLDER` (`importer.py`) | markdown files with front matter (`title`, `date`, `url`, `tags`, `author`, …) | articles, or chats with `--kind chat`, at their own dates |
-| `memodr books EXPORT` (`books.py`) | a Google Play Books export, a Kindle library list | books, on the day you last had each open, with how far you got |
+| `memodr books EXPORT` (`books.py`) | a Google Play Books export, Amazon's Kindle data export (.zip), a Kindle library list | books, on the day you last had each open, with how far you got (Kindle: reading time, days read, finished, rating, typed notes) |
 | `memodr reports CATALOGUE.json` (`reports.py`) | a catalogue of PDFs and web pages | reports, on the day each was published; text via `pdftotext`, with OCR as a fallback for decks |
 | `memodr follow SHOW` (`podcasts.py`) | a show's public RSS feed | episodes, but only once you say you played one |
 

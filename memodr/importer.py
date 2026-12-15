@@ -18,7 +18,8 @@ from .brain import Brain
 # front matter worth keeping on the entry (articles, then books)
 KEEP = ("url", "author", "publication", "words",
         "store", "ownership", "publisher", "year", "pages", "acquired", "reached", "share_read", "depth",
-        "categories", "series", "horizon", "precision")
+        "categories", "series", "horizon", "precision",
+        "asin", "reading_minutes", "reading_days", "first_read", "finished", "stars", "highlights")
 
 
 def read_markdown(path: Path) -> tuple[dict, str]:

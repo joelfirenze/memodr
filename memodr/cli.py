@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None) -> None:
                     help="article (your writing, the default) or chat (conversations with Claude)")
     im.add_argument("--dry-run", action="store_true", help="list what would be imported")
     bk = sub.add_parser("books", parents=[common], help="bring in a reading app's library export")
-    bk.add_argument("export", nargs="+", help="Play Books JSON or Kindle library page text, e.g. library/reading/source/*")
+    bk.add_argument("export", nargs="+", help="Play Books JSON, Amazon's Kindle data export (.zip or folder), or the Kindle library page text")
     bk.add_argument("--out", default=str(ROOT / "library" / "reading"), help="where the book notes and index go")
     bk.add_argument("--dry-run", action="store_true", help="write nothing, just count")
     rp = sub.add_parser("reports", parents=[common], help="bring in foresight reports listed in a catalogue")
@@ -231,6 +231,8 @@ def main(argv: list[str] | None = None) -> None:
         from .books import index, load_export, write_notes
         from .importer import import_folder
         books = [b for f in args.export for b in load_export(Path(f))]
+        if any(b["source"] == "kindle-export" for b in books):  # the export knows more than the copied page
+            books = [b for b in books if b["source"] != "kindle"]
         started = [b for b in books if b["started"] and b["last_read"]]
         stores = {}
         for b in books:
