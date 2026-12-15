@@ -618,7 +618,7 @@ class Brain:
         deck = reading.deck(self, now)
         threads = reading.threads(self, now)
         pile = reading.pile(self, now)
-        from . import inbox
+        from . import inbox, prompts
         start, waiting = inbox.welcome(self), inbox.summary(self)
         hour = now.hour
         return {
@@ -627,7 +627,7 @@ class Brain:
             "order": "ahead_first" if hour < 14 else "behind_first",
             "ahead": ahead, "upcoming": upcoming, "behind": behind, "question": question, "stats": stats,
             "listen": listen, "deck": deck, "threads": threads, "pile": pile,
-            "welcome": start, "inbox": waiting,
+            "welcome": start, "inbox": waiting, "prompts": prompts.today(now),
         }
 
     def _echoes(self, now: datetime) -> list[dict]:

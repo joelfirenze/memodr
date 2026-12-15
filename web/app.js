@@ -390,10 +390,32 @@ function renderFaces(td) {
       <section class="face ahead" aria-labelledby="face-ahead">
         <div class="face-head"><span class="glyph" aria-hidden="true">◑</span><h2 id="face-ahead">Looking ahead</h2><span class="count">${td.ahead.length}</span></div>
         ${td.ahead.map(aheadCard).join('') || '<p class="empty">Nothing needs you today.</p>'}
+        <div id="nudge"></div>
         ${td.upcoming.length ? `<div class="card" style="animation-delay:.1s"><div class="kicker"><b>Coming up</b> · next 7 to 14 days</div>
           <ul class="upcoming">${td.upcoming.map((u) => `<li><span class="when">${esc(u.when)}</span><span class="what">${esc(u.text)}</span></li>`).join('')}</ul></div>` : ''}
       </section>
     </div>`;
+  renderNudge();
+}
+// A nudge to look ahead: one of today's prompts, and quietly another if it doesn't land.
+function renderNudge() {
+  const el = $('#nudge'), ps = state.today?.prompts;
+  if (!el || !ps?.length) return;
+  const p = ps[(state.nudgeAt || 0) % ps.length];
+  el.innerHTML = `<div class="card nudge">
+    <p class="nudge-q">${esc(p.text)}</p>
+    <div class="actions"><button class="btn small" data-act="nudge-write">Write it</button>
+      <button class="btn small ghost" data-act="nudge-next" aria-label="Another prompt">Not this one</button></div></div>`;
+}
+function writeNudge() {
+  const p = state.today.prompts[(state.nudgeAt || 0) % state.today.prompts.length];
+  const ta = $('#today-composer textarea');
+  if (!ta) return;
+  ta.value = p.before + p.after;
+  ta.dispatchEvent(new Event('input'));
+  ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  ta.focus({ preventScroll: true });
+  ta.setSelectionRange(p.before.length, p.before.length);
 }
 // Did you listen? New episodes of the shows you follow, asked about until you answer
 function epRow(e) {
@@ -1201,6 +1223,8 @@ document.addEventListener('click', async (ev) => {
       case 'deck-next': state.deckRest = false; renderDeck(); break;
       case 'deck-rest': state.deckRest = true; renderDeck(); break;
       case 'pull-next': state.pullAt += 1; renderPull(state.today.threads); break;
+      case 'nudge-next': state.nudgeAt = (state.nudgeAt || 0) + 1; renderNudge(); break;
+      case 'nudge-write': writeNudge(); break;
       case 'pull-write': {
         const t = state.today.threads[state.pullAt % state.today.threads.length];
         const ids = (t.entries || []).map((e) => e.id);
