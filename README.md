@@ -2,6 +2,8 @@
 
 A prototype second brain that looks **back** (echoes, recall, patterns) and **ahead** (open loops, predictions, letters to your future self), reachable from any device.
 
+If Memodr is useful to you, you can [buy me a coffee](https://buymeacoffee.com/joelfirenze) ☕
+
 Why it's built this way: [DESIGN.md](DESIGN.md). How it works, from capture to what comes back: [docs/how-it-works.md](docs/how-it-works.md).
 
 ## Run it
@@ -96,3 +98,7 @@ notes/              standalone notes, e.g. Causal Lens Analysis
 - Connections and search use TF-IDF, not embeddings: good at shared words, weak at shared meaning.
 - No sync between multiple servers: one machine holds the brain.
 - The service worker (offline app shell) is standard code but untested here, because the in-app preview browser refuses service workers. The offline capture queue does not depend on it and was tested.
+
+## License
+
+[MIT](LICENSE). If it's useful, you can [buy me a coffee](https://buymeacoffee.com/joelfirenze).
