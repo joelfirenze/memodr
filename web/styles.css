@@ -609,3 +609,10 @@ button.link:hover { color: var(--ink); text-decoration-color: currentColor; }
 /* A nudge to look ahead */
 .nudge .nudge-q { font: 17px/1.4 var(--serif); margin: 0 0 8px; }
 .nudge .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Editing a note, and bringing it back on a date */
+.edit-form textarea { width: 100%; font: 17px/1.5 var(--serif); padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: inherit; resize: vertical; }
+.edit-form .actions { display: flex; gap: 8px; margin-top: 8px; }
+.schedule-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; font-size: 14px; }
+.schedule-date { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
+.comes-back { font-size: 14px; color: var(--ink-2); margin: 8px 0; }

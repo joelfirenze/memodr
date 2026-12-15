@@ -140,6 +140,14 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
     def open_capsule(h, body, q, cid):
         return brain.open_capsule(int(cid))
 
+    @route("POST", r"/api/entries/(\d+)/edit")
+    def edit_entry(h, body, q, eid):
+        return brain.edit(int(eid), body.get("text", ""))
+
+    @route("POST", r"/api/entries/(\d+)/schedule")
+    def schedule_entry(h, body, q, eid):
+        return brain.schedule(int(eid), body.get("on") or None)
+
     @route("POST", r"/api/entries/(\d+)/resurface")
     def resurface(h, body, q, eid):
         return brain.resurface(int(eid), body.get("action", ""))

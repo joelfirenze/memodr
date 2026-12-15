@@ -100,6 +100,12 @@ def fmt_day(d: date) -> str:
     return dfmt(d, "%a %-d %b") + ("" if d.year == date.today().year else d.strftime(" %Y"))
 
 
+def _short(text: str, n: int = 70) -> str:
+    """The opening words of a note, for a one-line mention."""
+    line = (text or "").strip().split("\n", 1)[0]
+    return line if len(line) <= n else line[:n].rsplit(" ", 1)[0] + "…"
+
+
 def ago(then: datetime | date, now: datetime) -> str:
     then_d = then.date() if isinstance(then, datetime) else then
     days = (now.date() - then_d).days
@@ -252,7 +258,7 @@ class Brain:
 
     def _sealed_ids(self, today: date) -> set[int]:
         return {r["entry_id"] for r in self._q(
-            "SELECT entry_id FROM capsules WHERE opened_at IS NULL AND deliver_at > ? AND is_review = 0",
+            "SELECT entry_id FROM capsules WHERE opened_at IS NULL AND deliver_at > ? AND is_review = 0 AND origin != 'scheduled'",
             (today.isoformat(),))}
 
     def _hydrate(self, rows, now: datetime | None = None) -> list[dict]:
@@ -274,14 +280,14 @@ class Brain:
         out = []
         for r in rows:
             created = to_dt(r["created_at"])
-            sealed = any(c["sealed"] for c in caps[r["id"]] if not c["is_review"])
+            sealed = any(c["sealed"] for c in caps[r["id"]] if not c["is_review"] and not c["scheduled"])
             text = r["text"]
             meta = json.loads(r["meta"] or "{}")
             title = meta.get("title") if r["kind"] in DOCUMENT_KINDS else None
             if title:  # long documents travel as title + opening; the full body comes with entry()
                 text = excerpt(split_document(text, title))
             if sealed:
-                opens = next(c["deliver_at"] for c in caps[r["id"]] if c["sealed"])
+                opens = next(c["deliver_at"] for c in caps[r["id"]] if c["sealed"] and not c["scheduled"])
                 text = f"✉︎ Sealed letter to future you. Opens {fmt_day(to_date(opens))}."
             out.append({
                 "id": r["id"],
@@ -298,7 +304,7 @@ class Brain:
                 "people": sorted(tags[(r["id"], "person")]),
                 "loops": loops[r["id"]],
                 "predictions": preds[r["id"]],
-                "capsules": [c for c in caps[r["id"]] if not c["sealed"] or c["is_review"]],
+                "capsules": [c for c in caps[r["id"]] if not c["sealed"] or c["is_review"] or c["scheduled"]],
                 "starred": r["resurface_at"] is not None,
                 "meta": meta,
             })
@@ -336,8 +342,9 @@ class Brain:
             "id": c["id"], "entry_id": c["entry_id"], "deliver_at": c["deliver_at"],
             "opens_label": fmt_day(d), "opens_in": until(d, today).replace("due ", "") if sealed else None,
             "ready": ready, "sealed": sealed, "opened_at": c["opened_at"], "is_review": bool(c["is_review"]),
+            "scheduled": c["origin"] == "scheduled",  # an entry you asked to have back on a date: never hidden
             "written": ago(to_dt(c["created_at"]), now) if c["created_at"] else None,
-            "text": None if sealed else c["text"],
+            "text": c["text"] if c["origin"] == "scheduled" or not sealed else None,
         }
 
     # ── capture ────────────────────────────────────────────────────────────
@@ -494,6 +501,10 @@ class Brain:
             e = self._hydrate(rows, now)[0]
             if e["title"]:
                 e["body"] = split_document(rows[0]["text"], e["title"])
+            e["editable"] = self.editable(rows[0]) and not e["sealed"]
+            back = self._one("SELECT deliver_at FROM capsules WHERE entry_id=? AND origin='scheduled' AND opened_at IS NULL", (eid,))
+            e["comes_back"] = {"on": back["deliver_at"], "label": fmt_day(to_date(back["deliver_at"])),
+                               "in": until(to_date(back["deliver_at"]), now.date()).split(" · ")[0]} if back else None
             e["connections"] = [] if e["sealed"] else self.connections(eid, k=5, now=now)
             e["reflections"] = self._hydrate(self._q("SELECT * FROM entries WHERE ref_id=? ORDER BY created_at", (eid,)), now)
             if e["ref_id"]:
@@ -574,7 +585,8 @@ class Brain:
                              "WHERE c.opened_at IS NULL AND c.deliver_at <= ? ORDER BY c.deliver_at", (tds,)):
                 cap = self._capsule(c, now)
                 ahead.append({"type": "capsule", "id": c["id"], "entry_id": c["entry_id"], "is_review": cap["is_review"],
-                              "title": "Decision review" if cap["is_review"] else "A letter from past you",
+                              "scheduled": cap["scheduled"],
+                              "title": "Back, as you asked" if cap["scheduled"] else "Decision review" if cap["is_review"] else "A letter from past you",
                               "context": f"Written {ago(to_dt(c['written']), now)}, on {fmt_day(to_dt(c['written']).date())}",
                               "text": c["text"]})
             for p in self._q("SELECT * FROM predictions WHERE outcome IS NULL AND resolve_by <= ? ORDER BY resolve_by", (tds,)):
@@ -598,7 +610,8 @@ class Brain:
                           "when": "graded " + until(to_date(p["resolve_by"]), td)}
                          for p in self._q("SELECT * FROM predictions WHERE outcome IS NULL AND resolve_by > ? AND resolve_by <= ?",
                                           (tds, (td + timedelta(days=14)).isoformat()))]
-            upcoming += [{"type": "capsule", "id": c["id"], "text": "Decision review" if c["is_review"] else "Sealed letter",
+            upcoming += [{"type": "capsule", "id": c["id"],
+                          "text": ("Back: " + _short(c["text"])) if c["origin"] == "scheduled" else "Decision review" if c["is_review"] else "Sealed letter",
                           "when": "opens " + until(to_date(c["deliver_at"]), td)}
                          for c in self._q("SELECT * FROM capsules WHERE opened_at IS NULL AND deliver_at > ? AND deliver_at <= ?",
                                           (tds, soon_end))]
@@ -884,6 +897,76 @@ class Brain:
                 self._event("capsule_opened", "capsule", cid, at=now)
                 self.db.commit()
             return self._capsule(self._one("SELECT * FROM capsules WHERE id=?", (cid,)), now)
+
+    # ── changing what you wrote ────────────────────────────────────────────
+    def editable(self, r) -> bool:
+        """Your own notes can be edited; imported documents (articles, books, reports…) can't."""
+        return r["kind"] not in DOCUMENT_KINDS
+
+    def edit(self, eid: int, text: str, now: datetime | None = None) -> dict:
+        """Rewrite a note. Memodr reads it again: a promise, prediction or letter you add is picked up, one you
+        take out goes. Ones already done, graded or opened stay as they were, and ones whose words didn't
+        change keep their dates. The note keeps the day it was written."""
+        now = now or datetime.now()
+        text = (text or "").strip()
+        if not text:
+            raise ValueError("a note can't be empty")
+        p = parse(text, now)
+        with self.lock:
+            r = self._one("SELECT * FROM entries WHERE id=?", (eid,))
+            if not r:
+                raise KeyError(f"no entry {eid}")
+            if not self.editable(r):
+                raise ValueError("imported writing can't be edited here: add a reflection instead")
+            if eid in self._sealed_ids(now.date()):
+                raise PermissionError("still sealed")
+            kind = r["kind"] if r["kind"] in ("reflection",) or r["ref_id"] else p["kind"]
+            self.db.execute("UPDATE entries SET text=?, kind=? WHERE id=?", (text, kind, eid))
+            self.db.execute("DELETE FROM tags WHERE entry_id=?", (eid,))
+            keep_loops = {x["text"]: x["id"] for x in self._q(
+                "SELECT id, text FROM loops WHERE entry_id=? AND status='open' AND origin='rules'", (eid,))}
+            keep_preds = {x["claim"]: x["id"] for x in self._q(
+                "SELECT id, claim FROM predictions WHERE entry_id=? AND outcome IS NULL AND origin='rules'", (eid,))}
+            keep_caps = {x["text"]: x["id"] for x in self._q(
+                "SELECT id, text FROM capsules WHERE entry_id=? AND opened_at IS NULL AND origin='rules'", (eid,))}
+            new = dict(p, loops=[l for l in p["loops"] if not keep_loops.pop(l["text"], None)],
+                       predictions=[x for x in p["predictions"] if not keep_preds.pop(x["claim"], None)],
+                       capsules=[c for c in p["capsules"] if not keep_caps.pop(c["text"], None)])
+            for table, gone in (("loops", keep_loops), ("predictions", keep_preds), ("capsules", keep_caps)):
+                for i in gone.values():  # taken out of the note
+                    self.db.execute(f"DELETE FROM {table} WHERE id=?", (i,))
+            self._attach(eid, new, now, origin="rules")
+            self.db.execute("UPDATE capsules SET text=? WHERE entry_id=? AND origin='scheduled' AND opened_at IS NULL",
+                            (text, eid))
+            self.kv_set("documents_changed", (self.kv_get("documents_changed") or 0) + 1)  # search sees the new words
+            self._event("edit", "entry", eid, at=now)
+            self.db.commit()
+            entry = self._hydrate(self._q("SELECT * FROM entries WHERE id=?", (eid,)), now)[0]
+        return {"entry": entry, "noticed": self._noticed(entry), "message": "Saved."}
+
+    def schedule(self, eid: int, on: str | None, now: datetime | None = None) -> dict:
+        """Have an entry come back on a date (YYYY-MM-DD), in Looking ahead. One date per entry: a new date
+        replaces the old one, and on=None cancels it."""
+        now = now or datetime.now()
+        with self.lock:
+            r = self._one("SELECT * FROM entries WHERE id=?", (eid,))
+            if not r:
+                raise KeyError(f"no entry {eid}")
+            self.db.execute("DELETE FROM capsules WHERE entry_id=? AND origin='scheduled' AND opened_at IS NULL", (eid,))
+            if on:
+                d = date.fromisoformat(str(on)[:10])
+                if d <= now.date():
+                    raise ValueError("pick a day after today")
+                meta = json.loads(r["meta"] or "{}")
+                text = meta.get("title") or r["text"] if r["kind"] in DOCUMENT_KINDS else r["text"]
+                self.db.execute("INSERT INTO capsules(entry_id,text,deliver_at,created_at,is_review,origin) "
+                                "VALUES(?,?,?,?,0,'scheduled')", (eid, text, d.isoformat(), iso(now)))
+                msg = f"It comes back {until(d, now.date()).split(' · ')[0]}, on {fmt_day(d)}."
+            else:
+                msg = "It won't come back on a date."
+            self._event("schedule", "entry", eid, {"on": on}, at=now)
+            self.db.commit()
+        return {"message": msg, "on": on}
 
     def resurface(self, eid: int, action: str, now: datetime | None = None) -> dict:
         """keep → come back later (interval doubles); enough → stop; star/unstar from anywhere."""

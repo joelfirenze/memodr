@@ -69,6 +69,7 @@ Saved originals (PDFs and the like) sit in `library/`. The server hands them bac
 - **Due and overdue loops**, and loops back from a snooze.
 - **Letters that have opened**: sealed letters and decision reviews whose date has come.
 - **Coming up**: loops and letters due in the next days.
+- **Back, as you asked**: entries you scheduled to come back on a date (*Bring it back on…* in an entry's panel). Unlike a sealed letter, the entry stays readable until then.
 - **A nudge to look ahead** (`prompts.py`): a prompt that starts a prediction, a promise with a date, a letter or a decision in the writing box. Four a day, one of each kind; *Not this one* shows the next. Each day keeps two of yesterday's and brings two new ones, the same on every device.
 
 **Behind**

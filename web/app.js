@@ -274,12 +274,16 @@ async function openEntry(id) {
       <div class="article">${md(e.body ?? e.text)}</div>
       ${e.meta?.path ? `<p class="muted art-path">Saved copy: <code>${esc(e.meta.path)}</code></p>` : ''}`
     : `<div class="full">${rich(e.text)}</div>`}
+    ${e.comes_back ? `<p class="comes-back">↻ Comes back ${esc(e.comes_back.in)}, on ${esc(e.comes_back.label)} <button class="link" data-act="unschedule" data-id="${e.id}">Cancel</button></p>` : ''}
     ${e.meta?.question ? `<p class="muted serif">Answer to: “${esc(e.meta.question)}”</p>` : ''}
     ${e.meta?.summary ? `<p class="muted">Claude's summary: ${esc(e.meta.summary)}</p>` : ''}
     <div class="actions">
       ${e.sealed ? '' : `<button class="btn" data-act="reflect" data-id="${e.id}">↳ Reflect on this</button>`}
+      ${e.editable ? `<button class="btn" data-act="edit" data-id="${e.id}">✎ Edit</button>` : ''}
+      ${e.sealed ? '' : `<button class="btn" data-act="schedule" data-id="${e.id}">${e.comes_back ? '↻ Change the date' : '↻ Bring it back on…'}</button>`}
       <button class="btn" data-act="star" data-id="${e.id}" data-on="${e.starred ? 1 : 0}">${e.starred ? '★ Resurfacing' : '☆ Resurface later'}</button>
     </div>
+    <div class="drawer-slot"></div>
     ${e.loops.length ? `<h4>Open loops</h4><div class="rows">${e.loops.map((l) => loopRow(l, { compact: true })).join('')}</div>` : ''}
     ${e.predictions.length ? `<h4>Predictions</h4><div class="rows">${e.predictions.map((p) => predRow(p)).join('')}</div>` : ''}
     ${e.capsules.filter((c) => c.is_review).map((c) => `<h4>Decision review</h4><div class="row"><div class="main"><div class="t">${c.opened_at ? 'Reviewed' : `Comes back ${esc(c.opens_label)}`}</div><div class="s">${esc(c.opens_in || '')}</div></div></div>`).join('')}
@@ -601,8 +605,22 @@ document.addEventListener('submit', async (e) => {
   } catch (err) { toast(err.message); }
   finally { btn.disabled = false; }
 });
+document.addEventListener('submit', async (e) => {
+  const f = e.target.closest?.('.edit-form');
+  if (!f) return;
+  e.preventDefault();
+  const text = $('textarea', f).value.trim();
+  if (!text) return;
+  try {
+    const r = await api(`/api/entries/${f.dataset.id}/edit`, { body: { text } });
+    const said = (r.noticed || []).join(' ');
+    toast(said ? `Saved. ${said}` : 'Saved.');
+    await openEntry(Number(f.dataset.id));
+    refreshFaces().catch(() => {});
+  } catch (err) { toast(err.message); }
+});
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.closest?.('.comment-form')) e.target.closest('.comment-form').requestSubmit();
+  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && e.target.closest?.('.comment-form, .edit-form')) e.target.closest('.comment-form, .edit-form').requestSubmit();
 });
 
 // To read: lists of things lined up (a course's readings, reports), each read or shelved.
@@ -712,10 +730,10 @@ function aheadCard(c, i) {
   const delay = `style="animation-delay:${i * 0.04}s"`;
   if (c.type === 'capsule') {
     return `<article class="card envelope" data-card="cap-${c.id}" ${delay}>
-      <div class="envelope-head"><div class="seal" aria-hidden="true">${c.is_review ? '⚖' : '✉'}</div>
+      <div class="envelope-head"><div class="seal" aria-hidden="true">${c.scheduled ? '↻' : c.is_review ? '⚖' : '✉'}</div>
         <div><h3>${esc(c.title)}</h3><div class="muted" style="font-size:13px">${esc(c.context)}</div></div></div>
       <div class="letter-slot"></div>
-      <div class="actions"><button class="btn primary" data-act="open-capsule" data-id="${c.id}" data-entry="${c.entry_id}">${c.is_review ? 'Review the decision' : 'Open the letter'}</button></div></article>`;
+      <div class="actions"><button class="btn primary" data-act="open-capsule" data-id="${c.id}" data-entry="${c.entry_id}">${c.scheduled ? 'Read it again' : c.is_review ? 'Review the decision' : 'Open the letter'}</button></div></article>`;
   }
   if (c.type === 'grade') {
     return `<article class="card" data-card="pred-${c.id}" ${delay}>
@@ -875,7 +893,7 @@ async function viewAhead() {
   view.innerHTML = `
     <div class="page-head"><h1>Ahead</h1><p class="lede">Promises, forecasts and letters. Every one of them will eventually close and become part of your past.</p></div>
     ${ready.length || due.length ? `<div class="section"><h2>Ready now</h2>
-      <div class="rows">${ready.map((c) => `<div class="row" data-card="cap-${c.id}"><div class="main"><div class="t">${c.is_review ? '⚖ A decision to review' : '✉ A letter from past you'}</div><div class="s">written ${esc(c.written)}</div></div>
+      <div class="rows">${ready.map((c) => `<div class="row" data-card="cap-${c.id}"><div class="main"><div class="t">${c.scheduled ? '↻ Back, as you asked' : c.is_review ? '⚖ A decision to review' : '✉ A letter from past you'}</div><div class="s">written ${esc(c.written)}</div></div>
         <div class="actions"><button class="btn small primary" data-act="open-capsule" data-id="${c.id}" data-entry="${c.entry_id}">Open</button></div></div>`).join('')}
       ${due.map(predRow).join('')}</div></div>` : ''}
     <div class="section"><h2>Open loops <span class="count">${openCount}</span></h2>
@@ -884,7 +902,7 @@ async function viewAhead() {
     <div class="section"><h2>Predictions <span class="count">${pending.length} pending</span></h2>
       <div class="rows">${pending.map(predRow).join('') || '<p class="empty">No open predictions. Try “predict: … 60% by june”.</p>'}</div></div>
     <div class="section"><h2>Sealed letters <span class="count">${sealed.length}</span></h2>
-      ${sealed.length ? `<div class="capsule-grid">${sealed.map((c) => `<div class="sealed-card"><div class="eyebrow">${c.is_review ? '⚖ Decision review' : '✉ Sealed'}</div>
+      ${sealed.length ? `<div class="capsule-grid">${sealed.map((c) => `<div class="sealed-card"><div class="eyebrow">${c.scheduled ? '↻ Comes back' : c.is_review ? '⚖ Decision review' : '✉ Sealed'}</div>
         <div class="big">opens ${esc(c.opens_in)}</div><div class="s">written ${esc(c.written)} · ${esc(c.opens_label)}</div></div>`).join('')}</div>`
         : '<p class="empty">No letters waiting. Try “future me in 3 months: …”.</p>'}</div>
     ${h.closed_recently.length ? `<div class="section"><h2>Closed this week <span class="count">${h.closed_recently.length}</span></h2><div class="rows">${h.closed_recently.map((l) => loopRow(l)).join('')}</div></div>` : ''}`;
@@ -1235,6 +1253,40 @@ document.addEventListener('click', async (ev) => {
         const r = await api(`/api/entries/${id}/resurface`, { body: { action: el.dataset.action } });
         toast(r.message);
         removeCard(card);
+        break;
+      }
+      case 'edit': {
+        const e = await api(`/api/entries/${id}`);
+        const full = $('#drawer .full');
+        if (!full) break;
+        full.outerHTML = `<form class="edit-form" data-id="${id}"><textarea rows="5" aria-label="Edit your note">${esc(e.text)}</textarea>
+          <div class="actions"><button class="btn primary">Save</button><button type="button" class="btn ghost" data-act="entry" data-id="${id}">Cancel</button></div></form>`;
+        const ta = $('#drawer .edit-form textarea');
+        ta.style.height = Math.min(ta.scrollHeight + 4, innerHeight * 0.5) + 'px';
+        ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+        el.remove();
+        break;
+      }
+      case 'schedule': {
+        const slot = $('#drawer .drawer-slot');
+        const day = (months) => { const d = new Date(); d.setMonth(d.getMonth() + months); return d.toLocaleDateString('en-CA'); };
+        const tomorrow = new Date(Date.now() + 864e5).toLocaleDateString('en-CA');
+        slot.innerHTML = `<div class="schedule-row"><span class="muted">Bring it back</span>
+          ${[[1, 'in a month'], [3, 'in 3 months'], [6, 'in 6 months'], [12, 'in a year']].map(([m, l]) =>
+            `<button class="chip" data-act="schedule-on" data-id="${id}" data-on="${day(m)}">${l}</button>`).join('')}
+          <span class="muted">or on</span><input type="date" class="schedule-date" min="${tomorrow}" aria-label="The day it comes back" data-id="${id}"></div>`;
+        $('.schedule-date', slot).addEventListener('change', async (ev) => {
+          if (!ev.target.value) return;
+          toast((await api(`/api/entries/${id}/schedule`, { body: { on: ev.target.value } })).message);
+          await openEntry(id); refreshFaces().catch(() => {});
+        });
+        break;
+      }
+      case 'schedule-on':
+      case 'unschedule': {
+        const on = el.dataset.act === 'unschedule' ? null : el.dataset.on;
+        toast((await api(`/api/entries/${id}/schedule`, { body: { on } })).message);
+        await openEntry(id); refreshFaces().catch(() => {});
         break;
       }
       case 'star': {
