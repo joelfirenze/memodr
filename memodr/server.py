@@ -58,7 +58,7 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
     # ── API ──
     @route("GET", "/api/health")
     def health(h, body, q):
-        return {"ok": True, "name": "memodr", "llm": brain.llm is not None, "demo": demo}
+        return {"ok": True, "name": "memodr", "llm": brain.llm is not None, "demo": demo}  # llm: True/False, kept for clients
 
     @route("GET", "/api/today")
     def today(h, body, q):
@@ -105,7 +105,8 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
             "port": port, "lan": lan, "lan_url": f"http://{ip}:{port}" if ip and lan else None,
             "local_url": f"http://localhost:{port}", "key": key if local else None,
             "cli": cmd, "root": str(ROOT), "mcp": f"claude mcp add memodr -- {cmd} mcp" + (" --demo" if demo else ""),
-            "llm": brain.llm is not None, "demo": demo,
+            "llm": brain.llm is not None, "llm_name": getattr(brain.llm, "name", None),
+            "llm_where": getattr(brain.llm, "where", None), "demo": demo,
         }
 
     @route("POST", "/api/capture")
@@ -336,7 +337,7 @@ def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False,
         print("  ├─ other devices   restart with --lan to open it to your Wi-Fi")
     print(f"  ├─ brain file      {brain.path.resolve()}")
     print(f"  ├─ inbox folder    {box}   (drop writing here, then bring it in from Today)")
-    print(f"  └─ Claude          {'on: enrichment and synthesised answers' if brain.llm else 'off (start with --llm to enable)'}\n")
+    print(f"  └─ AI              {f'{brain.llm.name}, {brain.llm.where}' if brain.llm else 'off: Memodr works fully without it (see ai-settings.example.txt)'}\n")
     if open_browser:
         threading.Timer(0.6, webbrowser.open, args=(f"http://localhost:{port}",)).start()
         print("  Leave this window open while you use Memodr. Close it (or press Ctrl+C) to stop.\n")

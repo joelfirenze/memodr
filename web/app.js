@@ -276,7 +276,7 @@ async function openEntry(id) {
     : `<div class="full">${rich(e.text)}</div>`}
     ${e.comes_back ? `<p class="comes-back">↻ Comes back ${esc(e.comes_back.in)}, on ${esc(e.comes_back.label)} <button class="link" data-act="unschedule" data-id="${e.id}">Cancel</button></p>` : ''}
     ${e.meta?.question ? `<p class="muted serif">Answer to: “${esc(e.meta.question)}”</p>` : ''}
-    ${e.meta?.summary ? `<p class="muted">Claude's summary: ${esc(e.meta.summary)}</p>` : ''}
+    ${e.meta?.summary ? `<p class="muted">${esc(e.meta.summary_by || 'Claude')}'s summary: ${esc(e.meta.summary)}</p>` : ''}
     <div class="actions">
       ${e.sealed ? '' : `<button class="btn" data-act="reflect" data-id="${e.id}">↳ Reflect on this</button>`}
       ${e.editable ? `<button class="btn" data-act="edit" data-id="${e.id}">✎ Edit</button>` : ''}
@@ -301,7 +301,7 @@ function loopRow(l, { compact = false } = {}) {
   const flag = l.overdue ? `<span class="flag critical">⚠ Overdue</span> · ` : '';
   return `<div class="row ${closed ? 'closed' : ''}" data-card="loop-${l.id}">
     <div class="main"><div class="t">${rich(l.text)}</div>
-      <div class="s">${flag}${esc(closed ? `${l.status} ${l.closed_at ? fmtDay(l.closed_at) : ''}` : l.snooze_label ? `snoozed ${l.snooze_label}` : l.due_label || `no date · opened ${l.age || ''}`)}${l.origin === 'claude' ? ' · found by Claude' : ''}</div></div>
+      <div class="s">${flag}${esc(closed ? `${l.status} ${l.closed_at ? fmtDay(l.closed_at) : ''}` : l.snooze_label ? `snoozed ${l.snooze_label}` : l.due_label || `no date · opened ${l.age || ''}`)}${l.origin === 'claude' ? ' · found by Claude' : l.origin === 'ai' ? ' · found by AI' : ''}</div></div>
     <div class="actions">${closed
       ? `<button class="btn small ghost" data-act="loop" data-id="${l.id}" data-action="reopen">Reopen</button>`
       : `<button class="btn small good" data-act="loop" data-id="${l.id}" data-action="done">✓ Done</button>
@@ -954,7 +954,7 @@ function renderThread() {
   el.innerHTML = state.thread.map((t) => `<div class="qa"><div class="q">${esc(t.q)}</div>
     ${t.pending ? '<div class="a"><span class="thinking"><i></i><i></i><i></i></span></div>'
       : `<div class="a">${esc(t.answer).replace(/\[#(\d+)\]/g, '<span class="cite" data-act="entry" data-id="$1">[#$1]</span>')}</div>
-         <div class="mode">${t.mode === 'claude' ? `Answered by Claude from ${t.sources.length} entries` : t.mode === 'error' ? '' : `Offline recall over ${t.sources.length} entries · start the server with --llm for a written answer`}${t.period ? ` · ${esc(t.period)}` : ''}</div>
+         <div class="mode">${t.mode === 'ai' || t.mode === 'claude' ? `Answered by ${esc(t.by || 'Claude')} from ${t.sources.length} entries` : t.mode === 'error' ? '' : `Offline recall over ${t.sources.length} entries · turn on the AI layer for a written answer (see Doors)`}${t.period ? ` · ${esc(t.period)}` : ''}</div>
          <div class="sources">${t.sources.slice(0, 6).map(mini).join('')}</div>`}</div>`).join('');
 }
 
@@ -1109,9 +1109,10 @@ async function viewDoors() {
       <div class="door"><div class="icon">🔖</div><h3>Any web page</h3><p>Drag this to your bookmarks bar. Clicking it on any page opens a capture with the title and link filled in.</p>
         <a class="btn bookmarklet" href="${esc(mark)}" onclick="event.preventDefault();alert('Drag this button to your bookmarks bar.')">◐ Save to Memodr</a></div>
       <div class="door"><div class="icon">⤴︎</div><h3>Share sheet and Shortcuts</h3><p>On iPhone, make a Shortcut that receives Share Sheet text and runs <b>Get Contents of URL</b>: POST, header <code>X-Memodr-Key</code>, and the text as the body. Same as:</p>${code(curl)}</div>
-      <div class="door"><div class="icon">✦</div><h3>Claude enrichment</h3>
-        <p><span class="status-dot ${d.llm ? 'on' : 'off'}"></span>${d.llm ? 'On. Claude reads each capture for implicit loops and forecasts, and writes answers in Ask.' : 'Off. Rules handle the explicit syntax. Start with --llm to let Claude find implicit commitments and write cited answers.'}</p>
-        ${d.llm ? '' : code(`pip install anthropic\nant auth login   # or set ANTHROPIC_API_KEY\nbin/memodr serve${d.demo ? ' --demo' : ''} --llm`)}</div>
+      <div class="door"><div class="icon">✦</div><h3>AI layer (optional)</h3>
+        <p><span class="status-dot ${d.llm ? 'on' : 'off'}"></span>${d.llm ? `On: ${esc(d.llm_name)}, ${esc(d.llm_where)}. It reads each capture for promises and forecasts the rules miss, and writes answers in Ask.` : 'Off. Memodr works fully without it. Turn it on to have a model find promises and forecasts the rules miss, and write answers with sources in Ask.'}</p>
+        ${d.llm ? '' : `<p>Use a model on this computer (nothing leaves it), or a service. Copy <code>ai-settings.example.txt</code> to <code>ai-settings.txt</code> in your Memodr folder, pick one, and start Memodr again. Or from a terminal:</p>
+        ${code(`bin/memodr serve --provider ollama      # or lmstudio: local, private\nbin/memodr serve --provider openai --model NAME   # also gemini, openrouter\nbin/memodr serve --llm                  # Claude: pip install anthropic, ant auth login`)}`}</div>
       <div class="door"><div class="icon">⇩</div><h3>Your data</h3><p>One SQLite file you own. Export everything as JSON at any time: entries, loops, predictions, letters, events.</p>
         <button class="btn" data-act="export">Download export</button></div>
     </div>`;

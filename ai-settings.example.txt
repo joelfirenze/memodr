@@ -1,0 +1,35 @@
+# Memodr's AI layer is optional: Memodr works fully without it.
+#
+# To turn it on, copy this file to "ai-settings.txt" (in the same folder), remove
+# the # in front of ONE provider line below, and start Memodr again.
+# Delete ai-settings.txt to turn it off.
+#
+# With AI on, a model reads each note for promises and forecasts the rules miss,
+# and writes short answers with sources in Ask.
+
+# ── On this computer: private, free, nothing leaves your computer ─────────────
+# Install Ollama (ollama.com) or LM Studio (lmstudio.ai), download a model,
+# and keep it running (in LM Studio, turn on its local server).
+
+# provider = ollama
+# provider = lmstudio
+
+# ── A service: your notes are sent to it, and it may cost money ───────────────
+
+# provider = claude        # also run: pip install anthropic, then ant auth login
+# provider = openai
+# provider = gemini
+# provider = openrouter
+
+# Which model. Local ones use the first model loaded if you leave this out;
+# services need a name (see the service's own list of models).
+# model =
+
+# The service's key. You can set it in your environment instead
+# (OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY), which is safer.
+# Claude uses `ant auth login` or ANTHROPIC_API_KEY.
+# ai-settings.txt is never uploaded with the code.
+# key =
+
+# Any other OpenAI-compatible server: give its address as the provider.
+# provider = http://localhost:8080/v1

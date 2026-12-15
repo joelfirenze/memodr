@@ -465,10 +465,11 @@ class Brain:
                                 if all(_overlap(p["claim"], h) < 0.6 for h in have_preds)],
                 "capsules": [],
             }
-            self._attach(eid, new, now, origin="claude")
+            self._attach(eid, new, now, origin=getattr(self.llm, "origin", "claude"))
             if extra.get("summary"):
                 meta = json.loads(self._one("SELECT meta FROM entries WHERE id=?", (eid,))["meta"] or "{}")
                 meta["summary"] = extra["summary"]
+                meta["summary_by"] = getattr(self.llm, "name", "Claude").split(" (")[0]
                 self.db.execute("UPDATE entries SET meta=? WHERE id=?", (json.dumps(meta), eid))
             self._event("enriched", "entry", eid, {"loops": len(new["loops"]), "predictions": len(new["predictions"])})
             self.db.commit()
@@ -1088,16 +1089,17 @@ class Brain:
         if self.llm is not None and sources:
             try:
                 answer = self.llm.answer(q, sources, now, period_label=label)
-                mode = "claude"
+                mode = "ai"
             except Exception as e:
                 answer = None
-                mode = f"offline (Claude unavailable: {str(e)[:80]})"
+                mode = f"offline ({getattr(self.llm, 'name', 'AI')} unavailable: {str(e)[:80]})"
         if answer is None:
             answer = self._offline_answer(q, sources, label)
         with self.lock:
             self._event("ask", data={"q": q[:200], "n": len(sources)})
             self.db.commit()
-        return {"answer": answer, "sources": sources, "mode": mode, "period": label}
+        return {"answer": answer, "sources": sources, "mode": mode, "period": label,
+                "by": getattr(self.llm, "name", None) if mode == "ai" else None}
 
     @staticmethod
     def _offline_answer(q: str, sources: list[dict], label: str | None) -> str:

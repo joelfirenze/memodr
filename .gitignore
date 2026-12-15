@@ -7,3 +7,4 @@ notes/
 *.db-wal
 __pycache__/
 .DS_Store
+ai-settings.txt

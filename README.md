@@ -17,7 +17,11 @@ Memodr is a prototype, built by one person for their own use. Before you try it:
 
 **It doesn't need**
 - **No AI, no Claude, no account, no internet.** Everything core runs on your computer with plain rules: reading your notes for promises, forecasts and letters, echoes from the past, search, Ask, the reading deck. Nothing you write leaves your computer.
-- **Claude is optional.** Start it with `--llm` and Claude also finds promises and forecasts the rules miss, and writes short answers with sources in Ask. That needs a Claude Console account (`ant auth login`) or an Anthropic API key, it costs money per use, and your notes are sent to Anthropic to do it. Only Claude is supported, not other AI models. Separately, you can let Claude (Claude Code, or any app that supports MCP) read and add to your brain from a chat: see *The doors*.
+- **AI is optional, and you choose which.** Turn it on and a model also finds promises and forecasts the rules miss, and writes short answers with sources in Ask. Pick one:
+  - **A model on your own computer**, in [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai): free and private, nothing leaves your computer. It needs a computer with enough memory for the model, and small models are hit-and-miss (when one gives no answer, Memodr falls back to its own).
+  - **A service**: Claude, OpenAI, Gemini, OpenRouter, or any server that speaks the OpenAI protocol. Your notes are sent to that service, it usually costs money per use, and it needs an account and a key.
+
+  To turn it on without a terminal, copy `ai-settings.example.txt` to `ai-settings.txt`, pick a provider in it, and start Memodr again. Separately, you can let Claude (Claude Code, or any app that supports MCP) read and add to your brain from a chat: see *The doors*.
 
 **Good to know**
 - **Phones and tablets** use Memodr in their browser over your home Wi-Fi, while your computer runs it. There's no app to install, and it doesn't reach you away from home unless you set up something like Tailscale. To turn this on, start Memodr from a terminal with `--lan`.
@@ -57,7 +61,9 @@ Open http://localhost:8765. `--demo` uses a brain seeded with a year of sample l
 | Flag | Does |
 |---|---|
 | `--lan` | Lets phones and tablets on your Wi-Fi connect. They pair once with a key printed in the terminal. |
-| `--llm` | Uses Claude to find implicit commitments and forecasts, and to write cited answers in Ask. Needs `pip install anthropic` plus `ant auth login` or `ANTHROPIC_API_KEY`. Each capture becomes one API call. The model is `claude-opus-5-5` unless `MEMODR_MODEL` says otherwise. |
+| `--provider P` | Turns on the AI layer with `ollama` or `lmstudio` (on this computer), `claude`, `openai`, `gemini`, `openrouter`, or the address of any OpenAI-compatible server. Keys come from `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` (or `key=` in `ai-settings.txt`); Claude uses `pip install anthropic` plus `ant auth login` or `ANTHROPIC_API_KEY`. Each capture becomes one request. |
+| `--model NAME` | Which model. Local providers default to the model already loaded; services need a name; Claude defaults to `claude-opus-5-5`. |
+| `--llm` | Turns on the AI layer as `ai-settings.txt` (or `MEMODR_LLM`) says, else Claude. With `ai-settings.txt` in place, plain `serve` (and the Start file) turns it on by itself. |
 | `--port N` | Picks another port. |
 
 ## The doors
@@ -112,7 +118,7 @@ bin/memodr           entry point (python3 -m memodr)
 memodr/parse.py      rules: text → tags, people, loops, predictions, letters, decisions
 memodr/brain.py      SQLite store + time engine (today, horizon, echoes, resurfacing, insights)
 memodr/textsim.py    TF-IDF similarity for connections and search (swap for embeddings later)
-memodr/llm.py        optional Claude enrichment and answers
+memodr/llm.py        the optional AI layer: Claude, OpenAI-compatible services, Ollama, LM Studio
 memodr/server.py     HTTP API + static web app, pairing key for other devices
 memodr/mcp_server.py MCP server over stdio
 memodr/cli.py        terminal commands

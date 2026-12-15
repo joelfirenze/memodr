@@ -35,7 +35,7 @@ Anything you type, from any door, becomes a **capture**: `Brain.capture(text, so
    | `future me in 6 months: …` (also `capsule:`, `remind me in 3 months:`) | a **sealed letter**, hidden until then |
    | `decided: …` | a decision, with a **90-day review** letter scheduled |
 
-3. With `serve --llm`, `llm.py` also asks Claude for implicit items the rules miss ("I told Sam I'd look at it" becomes a loop). The rules stay the predictable baseline; model-found items are marked `origin='claude'`.
+3. With the AI layer on, `llm.py` also asks a model for implicit items the rules miss ("I told Sam I'd look at it" becomes a loop). The model is Claude (through the Anthropic SDK), or anything that speaks OpenAI's chat-completions protocol, through the standard library: OpenAI, Gemini, OpenRouter, or a model on this computer in Ollama or LM Studio. It asks for a JSON Schema reply, steps down to plain JSON on servers that can't enforce one, and cleans whatever comes back. The rules stay the predictable baseline; model-found items are marked `origin='claude'` or `origin='ai'`.
 4. The entry joins the **text index** (`textsim.py`, a small TF-IDF index), so search and "related across time" can find it at once.
 5. An **event** is logged (`events` table). Streaks, points and stats are counted from events, never stored as totals.
 
@@ -95,7 +95,7 @@ Entries tagged `#private` or `#noresurface` never come back on their own. Sealed
 - **Timeline and map**: every entry in time order, filterable by tag, person or day, with a year of activity as a grid.
 - **Search** (`Brain.search`): keyword search over the TF-IDF index, best matches first.
 - **Connections** (`Brain.connections`): opening an entry shows the few most similar entries from *other* times, which is how a note today finds the article you wrote four years ago.
-- **Ask** (`Brain.ask`): a question in plain words. It works out a time period if there is one ("in March", "a year ago"), finds the matching entries, and answers from them with their sources. With `--llm`, Claude writes the answer and cites entries as `[#id]`. Without it, you get the sources themselves.
+- **Ask** (`Brain.ask`): a question in plain words. It works out a time period if there is one ("in March", "a year ago"), finds the matching entries, and answers from them with their sources. With the AI layer on, the model writes the answer and cites entries as `[#id]`. Without it, or when the model gives no answer, you get the sources themselves.
 - **Insights**: patterns over time: themes rising and fading, people who keep coming up, how quickly loops get closed, and how well calibrated your predictions have been.
 
 ## 4. Closing the loops
@@ -145,7 +145,7 @@ memodr/               the Python package
   brain.py              the Brain: schema, capture, Today, recall, closing loops
   parse.py              rules that turn text into tags, loops, predictions, letters
   textsim.py            the TF-IDF index behind search and connections
-  llm.py                the optional Claude layer (--llm)
+  llm.py                the optional AI layer (--provider / --llm / ai-settings.txt)
   reading.py            reading deck, threads, To read pile
   podcasts.py           following shows and asking about episodes
   books.py, reports.py, importer.py   bringing in books, reports and your writing

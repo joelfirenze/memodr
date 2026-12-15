@@ -67,7 +67,9 @@ def main(argv: list[str] | None = None) -> None:
     sp = sub.add_parser("serve", parents=[common], help="run the web app + API")
     sp.add_argument("--port", type=int, default=int(os.environ.get("MEMODR_PORT", 8765)))
     sp.add_argument("--lan", action="store_true", help="let phones/tablets on your Wi-Fi connect (with pairing key)")
-    sp.add_argument("--llm", action="store_true", help="use Claude for enrichment and synthesised answers")
+    sp.add_argument("--llm", action="store_true", help="turn on the AI layer (Claude unless --provider or ai-settings.txt says otherwise)")
+    sp.add_argument("--provider", help="claude, openai, gemini, openrouter, ollama, lmstudio, or an OpenAI-compatible URL (turns AI on)")
+    sp.add_argument("--model", help="the model to use (local ones default to the first one loaded)")
     sp.add_argument("--open", action="store_true", help="open Memodr in your browser once it's running")
 
     a = sub.add_parser("add", parents=[common], help="capture a thought")
@@ -79,7 +81,9 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("query", nargs="+")
     k = sub.add_parser("ask", parents=[common], help="ask your past self a question")
     k.add_argument("question", nargs="+")
-    k.add_argument("--llm", action="store_true")
+    k.add_argument("--llm", action="store_true", help="answer with the AI layer")
+    k.add_argument("--provider", help="as for serve")
+    k.add_argument("--model", help="as for serve")
     an = sub.add_parser("answer", parents=[common], help="answer today's question")
     an.add_argument("text", nargs="+")
     for name in ("done", "drop", "snooze", "touch"):
@@ -151,7 +155,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.cmd == "serve":
         from .llm import make_llm
         from .server import serve
-        brain = open_brain(args, llm=make_llm(args.llm))
+        brain = open_brain(args, llm=make_llm(args.provider or args.llm, model=args.model))
         serve(brain, port=args.port, lan=args.lan, demo=args.demo, open_browser=args.open)
         return
 
@@ -172,9 +176,9 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     llm = None
-    if args.cmd == "ask" and args.llm:
+    if args.cmd == "ask":
         from .llm import make_llm
-        llm = make_llm(True)
+        llm = make_llm(args.provider or args.llm, model=args.model)
     brain = open_brain(args, llm=llm)
 
     if args.cmd == "add":
@@ -196,8 +200,10 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "ask":
         res = brain.ask(" ".join(args.question))
         print(res["answer"])
-        if res["mode"] != "claude":
-            print(style.dim("(offline recall: add --llm, with Claude credentials, for a written answer)"))
+        if res["mode"] != "ai":
+            print(style.dim("(offline recall: add --llm, or --provider ollama|lmstudio|openai|…, for a written answer)"))
+        elif res.get("by"):
+            print(style.dim(f"(answered by {res['by']})"))
         print()
         for e in res["sources"][:8]:
             print(render.entry_line(e, style))
