@@ -888,7 +888,8 @@ async function viewAhead() {
   const L = h.loops;
   const openCount = Object.values(L).reduce((s, a) => s + a.length, 0);
   const due = h.predictions.filter((p) => p.due), pending = h.predictions.filter((p) => !p.due);
-  const ready = h.capsules.filter((c) => c.ready), sealed = h.capsules.filter((c) => c.sealed);
+  const ready = h.capsules.filter((c) => c.ready);
+  const sealed = h.capsules.filter((c) => c.sealed && !c.scheduled), back = h.capsules.filter((c) => c.sealed && c.scheduled);
   const groups = [['overdue', 'Overdue', 'critical'], ['today', 'Today'], ['week', 'This week'], ['later', 'Later'], ['someday', 'Someday · no date'], ['snoozed', 'Snoozed']];
   view.innerHTML = `
     <div class="page-head"><h1>Ahead</h1><p class="lede">Promises, forecasts and letters. Every one of them will eventually close and become part of your past.</p></div>
@@ -901,8 +902,13 @@ async function viewAhead() {
     </div>
     <div class="section"><h2>Predictions <span class="count">${pending.length} pending</span></h2>
       <div class="rows">${pending.map(predRow).join('') || '<p class="empty">No open predictions. Try “predict: … 60% by june”.</p>'}</div></div>
+    ${back.length ? `<div class="section"><h2>Coming back <span class="count">${back.length}</span></h2>
+      <p class="muted section-note">Entries you asked to see again on a date. Change the date or cancel it from the entry.</p>
+      <div class="rows">${back.map((c) => `<div class="row" data-card="cap-${c.id}"><div class="main">
+        <div class="t clickable" data-act="entry" data-id="${c.entry_id}">${rich(trim(c.text || '', 160))}</div>
+        <div class="s">↻ comes back ${esc(c.opens_in)} · ${esc(c.opens_label)}</div></div></div>`).join('')}</div></div>` : ''}
     <div class="section"><h2>Sealed letters <span class="count">${sealed.length}</span></h2>
-      ${sealed.length ? `<div class="capsule-grid">${sealed.map((c) => `<div class="sealed-card"><div class="eyebrow">${c.scheduled ? '↻ Comes back' : c.is_review ? '⚖ Decision review' : '✉ Sealed'}</div>
+      ${sealed.length ? `<div class="capsule-grid">${sealed.map((c) => `<div class="sealed-card"><div class="eyebrow">${c.is_review ? '⚖ Decision review' : '✉ Sealed'}</div>
         <div class="big">opens ${esc(c.opens_in)}</div><div class="s">written ${esc(c.written)} · ${esc(c.opens_label)}</div></div>`).join('')}</div>`
         : '<p class="empty">No letters waiting. Try “future me in 3 months: …”.</p>'}</div>
     ${h.closed_recently.length ? `<div class="section"><h2>Closed this week <span class="count">${h.closed_recently.length}</span></h2><div class="rows">${h.closed_recently.map((l) => loopRow(l)).join('')}</div></div>` : ''}`;

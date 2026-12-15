@@ -616,3 +616,5 @@ button.link:hover { color: var(--ink); text-decoration-color: currentColor; }
 .schedule-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 10px 0; font-size: 14px; }
 .schedule-date { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; }
 .comes-back { font-size: 14px; color: var(--ink-2); margin: 8px 0; }
+
+.section-note { font-size: 13.5px; margin: -4px 0 8px; }
