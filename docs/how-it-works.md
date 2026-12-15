@@ -93,6 +93,7 @@ Entries tagged `#private` or `#noresurface` never come back on their own. Sealed
 ## 3. Finding things: Past and Ask
 
 - **Timeline and map**: every entry in time order, filterable by tag, person or day, with a year of activity as a grid.
+- **History sidebar** (`Brain.history`, `GET /api/history`): every entry grouped by year, month and day, newest first, with counts; a day opens to its entries, each of which opens in full. It can show everything or one kind (notes, articles, books, reports, chats). `H` toggles it; on a computer it stays open as a column, on a phone it slides over the page.
 - **Search** (`Brain.search`): keyword search over the TF-IDF index, best matches first.
 - **Connections** (`Brain.connections`): opening an entry shows the few most similar entries from *other* times, which is how a note today finds the article you wrote four years ago.
 - **Ask** (`Brain.ask`): a question in plain words. It works out a time period if there is one ("in March", "a year ago"), finds the matching entries, and answers from them with their sources. With the AI layer on, the model writes the answer and cites entries as `[#id]`. Without it, or when the model gives no answer, you get the sources themselves.

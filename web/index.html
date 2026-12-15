@@ -31,6 +31,7 @@
         <a href="#/ask" data-nav="ask"><span class="ni" aria-hidden="true">?</span>Ask</a>
         <a href="#/insights" data-nav="insights"><span class="ni" aria-hidden="true">◔</span>Insights</a>
         <a href="#/doors" data-nav="doors"><span class="ni" aria-hidden="true">⌂</span>Doors</a>
+        <button class="nav-btn" data-act="history" aria-controls="history" aria-expanded="false"><span class="ni" aria-hidden="true">☰</span>History <kbd>H</kbd></button>
       </nav>
       <div class="rail-foot" id="rail-foot"></div>
     </aside>
@@ -41,8 +42,10 @@
         <span>Memodr</span>
       </a>
       <span class="sync" id="sync" hidden></span>
-      <a class="icon-link" href="#/doors" aria-label="Doors: connect devices">⌂</a>
+      <span class="top-icons"><button class="icon-link" data-act="history" aria-controls="history" aria-expanded="false" aria-label="History">☰</button><a class="icon-link" href="#/doors" aria-label="Doors: connect devices">⌂</a></span>
     </header>
+
+    <aside class="history" id="history" aria-label="History" hidden></aside>
 
     <main id="view" tabindex="-1"></main>
   </div>

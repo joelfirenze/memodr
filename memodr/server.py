@@ -73,6 +73,12 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
         return brain.timeline(before=q.get("before"), limit=int(q.get("limit", 60)), tag=q.get("tag"),
                               start=q.get("start"), end=q.get("end"))
 
+    @route("GET", "/api/history")
+    def history(h, body, q):
+        if q.get("day"):
+            return brain.history_day(q["day"], kind=q.get("kind"))
+        return brain.history(kind=q.get("kind"))
+
     @route("GET", "/api/activity")
     def activity(h, body, q):
         return brain.activity()

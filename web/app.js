@@ -110,7 +110,9 @@ function setQueue(q) {
 async function capture(text, extra = {}) {
   const body = { text, source: deviceSource(), ...extra };
   try {
-    return await api('/api/capture', { body });
+    const res = await api('/api/capture', { body });
+    if (!$('#history').hidden) loadHistory().catch(() => {});
+    return res;
   } catch (e) {
     if (e.message === 'unpaired') throw e;
     if (e instanceof TypeError || !navigator.onLine) { // network down: keep it, sync later
@@ -1120,6 +1122,70 @@ async function viewDoors() {
 const code = (text) => `<div class="code">${esc(text)}<button class="btn small copy" data-act="copy" data-copy="${esc(text)}">Copy</button></div>`;
 
 // ── rail footer ────────────────────────────────────────────────────────────
+// ── History: every entry by year, month and day ───────────────────────────
+const HIST = 'memodr.history', HIST_KIND = 'memodr.history.kind';
+const narrow = () => matchMedia('(max-width: 860px)').matches;
+state.hist = { data: null, open: new Set(), days: new Map(), on: null };
+function setHistory(show) {
+  const h = $('#history');
+  h.hidden = !show;
+  $('.app').classList.toggle('with-history', show);
+  $$('[data-act="history"]').forEach((b) => b.setAttribute('aria-expanded', String(show)));
+  if (!narrow()) localStorage.setItem(HIST, show ? '1' : '0');
+  if (show) loadHistory().catch((e) => toast(e.message));
+}
+async function loadHistory() {
+  const kind = localStorage.getItem(HIST_KIND) || 'all';
+  const data = await api(`/api/history?kind=${encodeURIComponent(kind)}`);
+  const first = !state.hist.data;
+  state.hist.data = data;
+  state.hist.days.clear();
+  if (first && data.years[0]) {  // start with the newest year and month open
+    state.hist.open.add(`y${data.years[0].year}`);
+    state.hist.open.add(`m${data.years[0].months[0].month}`);
+  }
+  renderHistory();
+  for (const k of state.hist.open) if (k.startsWith('d')) fillDay(k.slice(1));
+}
+function renderHistory() {
+  const { data, open } = state.hist, h = $('#history');
+  const o = (k) => (open.has(k) ? ' open' : '');
+  const n = (x) => `<span class="n">${x}</span>`;
+  const today = todayStr();
+  h.innerHTML = `<div class="hist-head"><h2>History</h2><button class="btn ghost small" data-act="history-close" aria-label="Close history">✕</button></div>
+    <select class="hist-kind" aria-label="Show">${data.kinds.map((k) => `<option value="${k.key}"${k.key === data.kind ? ' selected' : ''}>${esc(k.label)} (${k.n})</option>`).join('')}</select>
+    ${data.years.length ? data.years.map((y) => `<details class="yr" data-k="y${y.year}"${o(`y${y.year}`)}><summary>${y.year}${n(y.n)}</summary>
+      ${y.months.map((m) => `<details class="mo" data-k="m${m.month}"${o(`m${m.month}`)}><summary>${esc(m.label)}${n(m.n)}</summary>
+        ${m.days.map((d) => `<details class="dy${d.date === today ? ' today' : ''}" data-k="d${d.date}"${o(`d${d.date}`)}><summary>${esc(fmtDay(d.date))}${n(d.n)}</summary><div class="hist-items" id="hd-${d.date}"></div></details>`).join('')}
+      </details>`).join('')}</details>`).join('') : '<p class="empty">Nothing here yet.</p>'}`;
+}
+async function fillDay(date) {
+  const box = $(`#hd-${date}`);
+  if (!box) return;
+  let res = state.hist.days.get(date);
+  if (!res) {
+    box.innerHTML = '<div class="hist-more muted">Loading…</div>';
+    res = await api(`/api/history?day=${date}&kind=${encodeURIComponent(state.hist.data.kind)}`);
+    state.hist.days.set(date, res);
+  }
+  box.innerHTML = res.entries.map((e) => `<button class="hist-item${state.hist.on === e.id ? ' on' : ''}" data-act="hist-entry" data-id="${e.id}">
+      <span class="tm">${esc(e.time)}</span><span class="tt">${esc(e.title || e.text || '(empty)')}</span>${!['note', 'answer'].includes(e.kind) ? `<span class="k">· ${esc(e.kind)}</span>` : ''}</button>`).join('')
+    + `<div class="hist-more"><a href="#/past?day=${date}">See the day in Past</a></div>`;
+}
+$('#history').addEventListener('toggle', (ev) => {
+  const d = ev.target, k = d.dataset?.k;
+  if (!k) return;
+  if (d.open) state.hist.open.add(k); else state.hist.open.delete(k);
+  if (d.open && k.startsWith('d')) fillDay(k.slice(1)).catch((e) => toast(e.message));
+}, true);
+$('#history').addEventListener('change', (ev) => {
+  if (!ev.target.classList.contains('hist-kind')) return;
+  localStorage.setItem(HIST_KIND, ev.target.value);
+  loadHistory().catch((e) => toast(e.message));
+});
+if (!narrow() && localStorage.getItem(HIST) === '1') setHistory(true);
+window.addEventListener('hashchange', () => { if (narrow() && !$('#history').hidden) setHistory(false); });  // on a phone, going somewhere closes it
+
 function railFoot(st) {
   if (!st) return;
   $('#rail-foot').innerHTML = `<b>${st.total_entries}</b> entries${st.first_entry ? ` since ${esc(fmtDay(st.first_entry))}` : ''}<br>
@@ -1138,6 +1204,14 @@ document.addEventListener('click', async (ev) => {
   try {
     switch (el.dataset.act) {
       case 'compose': openSheet(); break;
+      case 'history': setHistory($('#history').hidden); break;
+      case 'history-close': setHistory(false); break;
+      case 'hist-entry':
+        state.hist.on = Number(id);
+        $$('.hist-item.on').forEach((b) => b.classList.toggle('on', false));
+        el.classList.add('on');
+        await openEntry(id);
+        break;
       case 'close': closeOverlays(); break;
       case 'entry': await openEntry(id); break;
       case 'reflect': openSheet({ ref: id }); break;
@@ -1342,10 +1416,16 @@ document.addEventListener('pointerout', (e) => { if (e.target.closest('[data-tip
 
 // keyboard: N to capture, Esc to close
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeOverlays(); return; }
+  if (e.key === 'Escape') {
+    const overlay = !$('#drawer').hidden || !$('#sheet').hidden;
+    if (!overlay && !$('#history').hidden && narrow()) setHistory(false);
+    closeOverlays();
+    return;
+  }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.key === 'n' || e.key === 'c') { e.preventDefault(); openSheet(); }
+  if (e.key === 'h') { e.preventDefault(); setHistory($('#history').hidden); }
   if (e.key === '/') { e.preventDefault(); location.hash = '#/past'; setTimeout(() => $('#search')?.focus(), 80); }
 });
 

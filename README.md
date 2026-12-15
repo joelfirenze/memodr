@@ -109,6 +109,7 @@ The **Today** page is finite and ends with "That's everything for today":
 
 - **Ahead:** letters opening today, predictions to grade, loops due or overdue, what's coming in the next week.
 - **Back:** echoes from 1 week, 1/3/6 months, and 1 and 2 years ago, plus the nearest anniversary further back ("Four years ago today"); notes you asked to see again; one forgotten note (or a book you were reading) weighted toward what you're writing about now; loops nobody has touched in 3 weeks ("still care?").
+- **History**, in a sidebar (press `H`, or ☰ on a phone): everything you've written or saved, by year, month and day, so you can go straight back to one entry. Show everything or just notes, articles, books, reports or chats.
 - **One question a day**, drawn from your own patterns (a tag spiking, a person who keeps coming up) or the day of the week. Your answer becomes an entry.
 
 ## Layout

@@ -566,6 +566,57 @@ class Brain:
             entries = self._hydrate(rows, now)
         return {"entries": entries, "next_before": entries[-1]["created_at"] if len(entries) == limit else None}
 
+    # ── history: every entry, by year, month and day ───────────────────────
+    HISTORY_KINDS = [("notes", "Notes"), ("article", "Articles"), ("book", "Books"), ("report", "Reports"),
+                     ("episode", "Podcasts"), ("chat", "Chats")]
+
+    def _kind_where(self, kind: str | None) -> tuple[str, list]:
+        if not kind or kind == "all":
+            return "", []
+        if kind == "notes":
+            docs = sorted(DOCUMENT_KINDS)
+            return f"kind NOT IN ({','.join('?' * len(docs))})", docs
+        return "kind = ?", [kind]
+
+    def history(self, kind: str | None = None) -> dict:
+        """Counts by year → month → day (newest first), and which kinds there are to filter by."""
+        cond, args = self._kind_where(kind)
+        with self.lock:
+            days = self._q(f"SELECT substr(created_at,1,10) d, count(*) n FROM entries {'WHERE ' + cond if cond else ''} "
+                           "GROUP BY d ORDER BY d DESC", args)
+            by_kind = {r["kind"]: r["n"] for r in self._q("SELECT kind, count(*) n FROM entries GROUP BY kind")}
+        years: list[dict] = []
+        for r in days:
+            y, m = r["d"][:4], r["d"][:7]
+            if not years or years[-1]["year"] != y:
+                years.append({"year": y, "n": 0, "months": []})
+            yr = years[-1]
+            if not yr["months"] or yr["months"][-1]["month"] != m:
+                yr["months"].append({"month": m, "label": dfmt(to_date(m + "-01"), "%B"), "n": 0, "days": []})
+            mo = yr["months"][-1]
+            mo["days"].append({"date": r["d"], "n": r["n"]})
+            mo["n"] += r["n"]
+            yr["n"] += r["n"]
+        notes = sum(n for k, n in by_kind.items() if k not in DOCUMENT_KINDS)
+        kinds = [{"key": "all", "label": "Everything", "n": sum(by_kind.values())}]
+        kinds += [{"key": k, "label": label, "n": notes if k == "notes" else by_kind.get(k, 0)}
+                  for k, label in self.HISTORY_KINDS if (notes if k == "notes" else by_kind.get(k, 0))]
+        return {"kind": kind or "all", "kinds": kinds, "years": years}
+
+    def history_day(self, d: str, kind: str | None = None, now: datetime | None = None) -> dict:
+        """One day's entries, oldest first, kept short: enough to recognise one and open it."""
+        now = now or datetime.now()
+        to_date(d)  # a bad date raises ValueError
+        cond, args = self._kind_where(kind)
+        with self.lock:
+            rows = self._q(f"SELECT * FROM entries WHERE substr(created_at,1,10) = ? {'AND ' + cond if cond else ''} "
+                           "ORDER BY created_at LIMIT 300", [d] + args)
+            entries = self._hydrate(rows, now)
+        return {"date": d, "label": dfmt(to_date(d), "%A %-d %B %Y"),
+                "entries": [{"id": e["id"], "kind": e["kind"], "time": e["created_at"][11:16],
+                             "title": e.get("title") or "", "text": excerpt(e["text"], 120) if not e.get("title") else "",
+                             "sealed": bool(e.get("sealed"))} for e in entries]}
+
     def activity(self, days: int = 371, now: datetime | None = None) -> list[dict]:
         now = now or datetime.now()
         start = (now.date() - timedelta(days=days - 1)).isoformat()
