@@ -39,11 +39,22 @@ def _pdf_ok() -> bool:
     return shutil.which("pdftotext") is not None
 
 
-def _files(brain) -> list[Path]:
+def skipped(brain) -> list[str]:
+    """Files and folders (by their name at the top of the Inbox) that you've told Memodr to leave alone."""
+    return brain.kv_get("inbox_skip") or []
+
+
+def _files(brain, include_skipped: bool = False) -> list[Path]:
     f = folder(brain)
     if not f.is_dir():
         return []
-    return sorted(p for p in f.rglob("*") if p.is_file() and not any(part.startswith(".") for part in p.relative_to(f).parts))
+    skip = set() if include_skipped else set(skipped(brain))
+    out = []
+    for p in f.rglob("*"):
+        parts = p.relative_to(f).parts
+        if p.is_file() and not any(part.startswith(".") for part in parts) and parts[0] not in skip:
+            out.append(p)
+    return sorted(out)
 
 
 def _key(brain, p: Path) -> str:
@@ -63,7 +74,37 @@ def summary(brain) -> dict:
     ready = [p for p in new if p.suffix.lower() in TEXT or (pdf and p.suffix.lower() == ".pdf")]
     other = [p for p in new if p not in ready]
     return {"folder": str(folder(brain)), "waiting": len(ready), "names": [p.name for p in ready[:5]],
-            "cannot": [p.name for p in other[:5]], "cannot_n": len(other), "pdf_ok": pdf}
+            "cannot": [p.name for p in other[:5]], "cannot_n": len(other), "pdf_ok": pdf,
+            "groups": (g := _groups(brain, ready + other)), "skipped": skipped(brain),
+            "one_folder": len(g) == 1 and (folder(brain) / g[0]).is_dir()}
+
+
+def _groups(brain, files: list[Path]) -> list[str]:
+    """The names at the top of the Inbox that these files sit under: a folder, or the file itself."""
+    f = folder(brain)
+    return sorted({p.relative_to(f).parts[0] for p in files})
+
+
+def skip(brain) -> dict:
+    """Leave everything waiting in the Inbox alone: each folder (or loose file) it sits in is skipped, from now on.
+    Nothing is moved or deleted; unskip brings it back."""
+    done = _brought_in(brain)
+    names = _groups(brain, [p for p in _files(brain) if _key(brain, p) not in done])
+    with brain.lock:
+        brain.kv_set("inbox_skip", sorted(set(skipped(brain)) | set(names)))
+        brain.db.commit()
+    said = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return {"skipped": names, "inbox": summary(brain),
+            "message": f"Skipped {said}. It stays in the folder; Memodr won't offer it again." if names else "Nothing to skip."}
+
+
+def unskip(brain, names: list[str] | None = None) -> dict:
+    """Offer skipped things again: these names, or everything skipped."""
+    with brain.lock:
+        left = [n for n in skipped(brain) if names is not None and n not in names]
+        brain.kv_set("inbox_skip", left)
+        brain.db.commit()
+    return {"inbox": summary(brain), "message": "Back in the Inbox."}
 
 
 def _read(p: Path) -> tuple[str, str, datetime, dict]:

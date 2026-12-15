@@ -193,11 +193,16 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
         action = body.get("action")
         if action == "bring_in":
             return inbox.bring_in(brain)
+        if action == "skip":
+            return inbox.skip(brain)
+        if action == "unskip":
+            names = body.get("names")
+            return inbox.unskip(brain, [str(n) for n in names] if isinstance(names, list) else None)
         if action == "reveal":
             if h.client_address[0] not in LOCAL:
                 raise PermissionError("the Inbox folder opens on the computer running Memodr")
             return inbox.reveal(brain)
-        raise ValueError("action must be bring_in or reveal")
+        raise ValueError("action must be bring_in, skip, unskip or reveal")
 
     @route("POST", "/api/welcome/done")
     def _welcome_done(h, body, q):

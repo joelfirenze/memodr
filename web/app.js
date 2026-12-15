@@ -478,15 +478,15 @@ function bookCard(c) {
     return `<div class="book" data-card="deck-${c.id}">${head}
       <div class="eras">${c.eras.map((e) => `<button class="chip era" data-act="deck" data-id="${c.id}" data-action="read" data-when="${esc(e.when)}">${esc(e.label)}</button>`).join('')}
         <form class="year-form" data-id="${c.id}"><input name="year" inputmode="numeric" maxlength="7" placeholder="Year" aria-label="The year you read it"></form></div>
-      <div class="actions">${b('reading', 'Reading it now')}${b('not_read', 'Not read it')}${b('later', 'Ask me another day', 'ghost')}</div>${cardComment(c)}</div>`;
+      <div class="actions">${b('reading', 'Reading it now')}${b('not_read', 'Not read it')}${b('back', 'I want to come back to it')}${b('later', 'Ask me another day', 'ghost')}</div>${cardComment(c)}</div>`;
   }
   if (c.type === 'finished') {
     return `<div class="book" data-card="deck-${c.id}">${head}
-      <div class="actions">${b('finished', '✓ Finished it', 'good')}${b('dropped', "Didn't finish")}${b('reading', 'Still reading')}${b('later', 'Ask me another day', 'ghost')}</div>${cardComment(c)}</div>`;
+      <div class="actions">${b('finished', '✓ Finished it', 'good')}${b('dropped', "Didn't finish")}${b('reading', 'Still reading')}${b('back', 'I want to come back to it')}${b('later', 'Ask me another day', 'ghost')}</div>${cardComment(c)}</div>`;
   }
   if (c.type === 'checkin') {
     return `<div class="book" data-card="deck-${c.id}">${head}
-      <div class="actions">${b('finished', '✓ Finished it!', 'good')}${b('still', 'Still going')}${b('dropped', 'Put it down')}</div>${cardComment(c)}</div>`;
+      <div class="actions">${b('finished', '✓ Finished it!', 'good')}${b('still', 'Still going')}${b('back', 'Set it aside to come back to')}${b('dropped', 'Put it down')}</div>${cardComment(c)}</div>`;
   }
   return `<div class="book" data-card="deck-now"><p class="book-q now-q">${esc(c.question)}</p><div class="book-meta">${esc(c.context)}</div>
     <form class="now-form"><input name="title" placeholder="Title" aria-label="Title" autocomplete="off" required><input name="author" placeholder="Author (optional)" aria-label="Author" autocomplete="off"><button class="btn small primary">Add</button></form>
@@ -547,8 +547,10 @@ function renderDeck(res) {
 const typedComment = (el) => $('.comment-form textarea', el?.closest('.book, .pile-item') || document.createElement('div'))?.value.trim() || '';
 async function deckAnswer(id, action, when, from) {
   if (action === 'read' && !when) return;
-  try { renderDeck(await api(`/api/deck/${id}`, { body: { action, when, comment: typedComment(from) } })); }
-  catch (err) { toast(err.message); }
+  try {
+    renderDeck(await api(`/api/deck/${id}`, { body: { action, when, comment: typedComment(from) } }));
+    if (action === 'back') renderPile(await api('/api/pile'));  // it's on the To read pile now
+  } catch (err) { toast(err.message); }
 }
 function refreshDeckHead(d) {
   if (d) state.deck = d;
@@ -626,7 +628,14 @@ function renderInbox(w) {
     ${w.cannot_n ? `<p class="muted inbox-cannot">${w.cannot_n} file${w.cannot_n === 1 ? '' : 's'} Memodr can't read yet (${w.cannot.map(esc).join(', ')}).
       It reads text and markdown files${w.pdf_ok ? ' and PDFs' : ', and PDFs once the free tool poppler is installed (see the README)'}.</p>` : ''}
     <div class="actions">${n ? `<button class="btn small primary" data-act="inbox-in">Bring ${n === 1 ? 'it' : 'them'} in</button>` : ''}
+      <button class="btn small" data-act="inbox-skip" title="Leave ${w.groups.length === 1 ? esc(w.groups[0]) : 'these'} alone. Nothing is moved or deleted.">Skip ${w.one_folder ? 'this folder' : n + w.cannot_n === 1 ? 'it' : 'them'}</button>
       <button class="btn small ghost" data-act="inbox-open">Open the folder</button></div></section>`;
+}
+function inboxSkipped(res) {
+  const el = $('#inbox');
+  if (!el) return;
+  el.innerHTML = `<section class="listen inbox"><p class="inbox-names">${esc(res.message)}</p>
+    <div class="actions"><button class="btn small ghost" data-act="inbox-unskip" data-names="${esc(JSON.stringify(res.skipped))}">Undo</button></div></section>`;
 }
 function renderPile(p) {
   const el = $('#toread');
@@ -1147,6 +1156,7 @@ document.addEventListener('click', async (ev) => {
         const r = await api(`/api/deck/${id}`, { body: { action: el.dataset.action, when: el.dataset.when, comment: typedComment(el) } });
         if (fromThread) { toast(r.message); state.deck = r.deck; renderDeck(); break; }
         renderDeck(r);
+        if (el.dataset.action === 'back') renderPile(await api('/api/pile'));  // it's on the To read pile now
         break;
       }
       case 'pile': {
@@ -1183,6 +1193,8 @@ document.addEventListener('click', async (ev) => {
         refreshFaces().catch(() => {});
         break;
       }
+      case 'inbox-skip': inboxSkipped(await api('/api/inbox', { body: { action: 'skip' } })); break;
+      case 'inbox-unskip': renderInbox((await api('/api/inbox', { body: { action: 'unskip', names: JSON.parse(el.dataset.names || '[]') } })).inbox); break;
       case 'inbox-open': toast((await api('/api/inbox', { body: { action: 'reveal' } })).message); break;
       case 'welcome-done': await api('/api/welcome/done', { body: {} }); renderStart(null); break;
       case 'deck-none': renderDeck(await api('/api/deck/now', { body: { action: 'none' } })); break;

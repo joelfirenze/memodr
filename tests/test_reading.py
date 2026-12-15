@@ -90,6 +90,20 @@ class DeckTest(unittest.TestCase):
         self.assertIn("## What stuck\n\nThe future arrives in lumps.", raw)
         self.assertEqual(reading.answer(self.brain, c["id"], "line", line="Again.", now=NOW)["points"], 0)
 
+    def test_come_back_to_it_moves_a_book_to_the_pile(self):
+        c = self.card("Breakneck")
+        res = reading.answer(self.brain, c["id"], "back", now=NOW)
+        self.assertIn(reading.COME_BACK, res["message"])
+        self.assertEqual(self.card("Breakneck")["status"], "back")
+        lists = {l["name"]: l["items"] for l in reading.pile(self.brain, NOW)["lists"]}
+        item = lists[reading.COME_BACK][0]
+        self.assertEqual((item["title"], item["by"]), (c["title"], c["author"]))
+        self.assertNotEqual((reading.pick(self.brain, NOW + timedelta(days=60)) or {}).get("id"), c["id"])
+        reading.pile_answer(self.brain, item["id"], "read", now=NOW)
+        self.assertEqual(self.card("Breakneck")["status"], "read")
+        reading.answer(self.brain, c["id"], "back", now=NOW)  # again: the same pile item, waiting once more
+        self.assertEqual(len({l["name"]: l["items"] for l in reading.pile(self.brain, NOW)["lists"]}[reading.COME_BACK]), 1)
+
     def test_commentary_is_kept_with_the_book(self):
         c = self.card("Future Shock")
         res = reading.answer(self.brain, c["id"], "comment", comment="Read it at school, I think. Felt dated then.", now=NOW)

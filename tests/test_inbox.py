@@ -53,6 +53,21 @@ class InboxTest(unittest.TestCase):
         self.assertIsNone(inbox.welcome(b))
         b.db.close(); self.tmp2.cleanup()
 
+    def test_skip_leaves_a_folder_alone_until_unskipped(self):
+        pubs = self.box / "Publications"; pubs.mkdir()
+        (pubs / "a.txt").write_text("A\n\nbody")
+        (pubs / "b.epub").write_bytes(b"x")
+        (self.box / "mine.md").write_text("# Mine\n\nmy own words")
+        res = inbox.skip(self.brain)
+        self.assertEqual(res["skipped"], ["Publications", "mine.md"])
+        self.assertEqual((res["inbox"]["waiting"], res["inbox"]["cannot_n"]), (0, 0))
+        (pubs / "c.txt").write_text("C\n\nlater arrival")  # still arriving: still skipped
+        self.assertEqual(inbox.bring_in(self.brain)["added"], [])
+        w = inbox.unskip(self.brain, ["mine.md"])["inbox"]
+        self.assertEqual((w["waiting"], w["skipped"]), (1, ["Publications"]))
+        self.assertTrue(pubs.exists())  # nothing moved or deleted
+        self.assertEqual(inbox.unskip(self.brain)["inbox"]["waiting"], 3)
+
     def test_welcome_until_put_away(self):
         w = inbox.welcome(self.brain)
         self.assertTrue(w["inbox"].endswith("inbox"))

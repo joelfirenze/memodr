@@ -12,9 +12,9 @@
   memodr follow "show name" | FEED_URL [--pick N]      memodr unfollow SHOW_ID     memodr shows
   memodr listen                                         (new episodes waiting for an answer)
   memodr listen EPISODE_ID played|later|skip            (played → into Memodr today; later → asks again in 3 days)
-  memodr inbox [in|open]                                (files dropped in library/inbox/: see them, bring them in, open the folder)
+  memodr inbox [in|open|skip|unskip]                    (files dropped in library/inbox/: see them, bring them in, open the folder, skip them)
   memodr deck                                           (the reading deck: today's card, points, badges, reading map)
-  memodr deck CARD_ID read 2014|2010s|finished|reading|still|dropped|not_read|later [--comment "…"]
+  memodr deck CARD_ID read 2014|2010s|finished|reading|still|dropped|not_read|back|later [--comment "…"]
   memodr deck CARD_ID comment "what you make of it"     (commentary on a book, kept with it in Memodr)
   memodr deck now "Title" --by "Author"   ·   memodr deck nothing      (what you're reading at the moment)
   memodr threads                                        (thoughts and directions from what you've read, written and heard)
@@ -119,13 +119,14 @@ def main(argv: list[str] | None = None) -> None:
     li.add_argument("answer", nargs="?", choices=["played", "later", "skip"])
     dk = sub.add_parser("deck", parents=[common], help="the reading deck: today's card about a book, or answer one")
     dk.add_argument("id", nargs="?", help="a card id, or now / nothing")
-    dk.add_argument("answer", nargs="*", help="read [WHEN], finished [WHEN], reading, still, dropped, not_read, later, "
+    dk.add_argument("answer", nargs="*", help="read [WHEN], finished [WHEN], reading, still, dropped, not_read, back (come back to it), later, "
                                               "line TEXT; after 'now', the title")
     dk.add_argument("--by", help="the author, with 'deck now'")
     dk.add_argument("--line", help="what stuck from it, in a line")
     dk.add_argument("--comment", help="commentary on the book, kept with it")
     ib = sub.add_parser("inbox", parents=[common], help="the Inbox folder: see what's waiting, bring it in, open the folder")
-    ib.add_argument("action", nargs="?", choices=["in", "open"], help="in: bring new files in · open: show the folder")
+    ib.add_argument("action", nargs="?", choices=["in", "open", "skip", "unskip"],
+                    help="in: bring new files in · open: show the folder · skip: leave what's waiting alone · unskip: offer it again")
     pl = sub.add_parser("pile", parents=[common], help="the To read pile: see it, read or shelve things, line things up")
     pl.add_argument("id", nargs="?", help="an item id, or 'add'")
     pl.add_argument("answer", nargs="*", help="read, shelve, back, or comment TEXT; after 'add', entry ids")
@@ -352,11 +353,15 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"  couldn't read {f['file']}: {f['why']}")
         elif args.action == "open":
             print(inbox.reveal(brain)["message"])
+        elif args.action in ("skip", "unskip"):
+            print(getattr(inbox, args.action)(brain)["message"])
         else:
             w = inbox.summary(brain)
             print(f"Inbox: {w['folder']}")
             print(f"{w['waiting']} new file{'s' if w['waiting'] != 1 else ''} to bring in" + (": " + ", ".join(w["names"]) if w["names"] else "")
                   + (f". Bring {'them' if w['waiting'] != 1 else 'it'} in with: memodr inbox in" if w["waiting"] else ""))
+            if w["skipped"]:
+                print(f"Skipped: {', '.join(w['skipped'])} (offer again with: memodr inbox unskip)")
             if w["cannot_n"]:
                 print(f"{w['cannot_n']} it can't read yet: {', '.join(w['cannot'])}"
                       + ("" if w["pdf_ok"] else " (PDFs need poppler: brew install poppler)"))

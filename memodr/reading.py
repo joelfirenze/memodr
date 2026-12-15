@@ -36,7 +36,8 @@ FAIRY_EVERY = 5       # a Streak Fairy for every five days in a row (up to two a
 
 POINTS = {"year": 10, "month": 10, "decade": 6, "undated": 3, "not_read": 2, "reading": 5, "finished": 8,
           "still": 2, "dropped": 3, "line": 5, "now": 5, "now_none": 1, "first_today": 3,
-          "comment": 5, "comment_more": 1, "pile_read": 8, "shelve": 1}
+          "comment": 5, "comment_more": 1, "pile_read": 8, "shelve": 1, "back": 2}
+COME_BACK = "Come back to"  # the To read list for books you want to return to
 LEVELS = [(0, "Browser"), (40, "Reader"), (120, "Bookworm"), (300, "Librarian"), (700, "Archivist"),
           (1500, "Keeper of the Long Now")]
 # (id, creature, name, what earns it). Checked against stats() after every answer.
@@ -317,7 +318,7 @@ def reveal(brain, eid: int, now: datetime) -> dict:
 
 def answer(brain, card_id: int, action: str, when: str | None = None, line: str | None = None,
            now: datetime | None = None, comment: str | None = None) -> dict:
-    """read [when] · finished [when] · reading · still · dropped · not_read · later · line (with line=...)
+    """read [when] · finished [when] · reading · still · dropped · not_read · later · back · line (with line=...)
     · comment (with comment=...). Any answer can carry a comment too."""
     now = now or datetime.now()
     before = badges(brain, now)
@@ -417,6 +418,16 @@ def _apply(brain, card_id: int, action: str, when: str | None, line: str | None,
         elif action == "not_read":
             brain.db.execute("UPDATE cards SET status='not_read', answered_at=? WHERE id=?", (iso(now), card_id))
             pts, msg = POINTS["not_read"], "Not yet. It'll wait."
+        elif action == "back":  # off the deck, onto the To read pile, for when you're ready
+            if eid and r["status"] == "reading":
+                brain.amend_document(eid, f"Set aside on {now.day} {MONTHS[now.month - 1]} {now.year}, to come back to.")
+            brain.db.execute(
+                "INSERT INTO pile(key, entry_id, title, author, kind, series, why, added_at) VALUES(?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET status='waiting', answered_at=NULL, entry_id=coalesce(pile.entry_id, excluded.entry_id)",
+                (f"card:{r['key']}", eid, r["title"], r["author"] or None, "book", COME_BACK,
+                 "From the reading deck: you wanted to come back to it.", iso(now)))
+            brain.db.execute("UPDATE cards SET status='back', answered_at=?, ask_after=NULL WHERE id=?", (iso(now), card_id))
+            pts, msg = POINTS["back"], f"On your To read pile, under “{COME_BACK}”, for whenever you're ready."
         elif action == "later":
             brain.db.execute("UPDATE cards SET ask_after=?, asked=asked+1 WHERE id=?",
                              (iso(now + timedelta(days=ASK_AGAIN_DAYS)), card_id))
@@ -431,7 +442,7 @@ def _apply(brain, card_id: int, action: str, when: str | None, line: str | None,
             brain.db.execute("UPDATE cards SET line=? WHERE id=?", (line, card_id))
             msg = "Kept. That line will come back to you."
         else:
-            raise ValueError(f"unknown answer {action}: use read, finished, reading, still, dropped, not_read, later or line")
+            raise ValueError(f"unknown answer {action}: use read, finished, reading, still, dropped, not_read, later, back or line")
         if pts and first and action != "line":
             pts += POINTS["first_today"]
         brain._event("card", "card", card_id, data={"action": action, "points": pts}, at=now)
@@ -683,6 +694,9 @@ def pile_answer(brain, pile_id: int, action: str, comment: str | None = None, no
                                  "FROM events WHERE type='card' AND ref_type='pile' AND ref_id=?)", (eid, pile_id))
                 brain.db.execute("UPDATE pile SET entry_id=? WHERE id=?", (eid, pile_id))
             brain.db.execute("UPDATE pile SET status='read', answered_at=? WHERE id=?", (iso(now), pile_id))
+            if r["key"].startswith("card:"):  # a book from the deck you came back to: its card is answered too
+                brain.db.execute("UPDATE cards SET status='read', answered_at=? WHERE key=? AND status='back'",
+                                 (iso(now), r["key"][5:]))
             pts, msg = POINTS["pile_read"], "Read. It's in Memodr today."
         elif action == "shelve":
             brain.db.execute("UPDATE pile SET status='shelved', answered_at=? WHERE id=?", (iso(now), pile_id))
@@ -868,7 +882,7 @@ def _neighbours(brain, pool, now) -> list[dict]:
     for e in pool:
         hot.update(set(tokens(e["text"][:6000])))
     out = []
-    for c in brain._q("SELECT * FROM cards WHERE status IN ('waiting','not_read')"):
+    for c in brain._q("SELECT * FROM cards WHERE status IN ('waiting','not_read','back')"):
         words = [w for w in set(tokens(c["title"])) if hot.get(w, 0) >= 2 and w.isalpha() and idf.get(w, 1) >= 3]
         score = sum(idf.get(w, 1) for w in words)
         if score >= 4:
