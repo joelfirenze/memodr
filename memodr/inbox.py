@@ -4,7 +4,11 @@ The Inbox is a plain folder, library/inbox/ next to the brain's data folder. Dro
 Explorer, anywhere) and Today offers to bring them in:
 
   .md .markdown .txt   your writing; a markdown file's front matter (title, date, tags) is used if it has one
-  .pdf                 when poppler's pdftotext is installed; the PDF opens from Memodr afterwards
+  .docx .odt .rtf      Word, OpenDocument and TextEdit files, dated by when they were written if they say so
+  .html .htm           saved web pages
+  .doc                 old Word files, on a Mac
+  .pdf                 on a Mac with nothing extra; elsewhere when poppler's pdftotext is installed.
+                       The PDF opens from Memodr afterwards
 
 Each file comes in once, as an article on its own date (front matter, else the file's modified time), and
 stays where it is: the Inbox is never emptied behind your back.
@@ -12,13 +16,14 @@ stays where it is: the Inbox is never emptied behind your back.
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
+from . import readers
 from .importer import _when, read_markdown
+from .reports import pdf_ok
 
 TEXT = {".md", ".markdown", ".txt"}
 
@@ -36,7 +41,12 @@ def ensure(brain) -> Path:
 
 
 def _pdf_ok() -> bool:
-    return shutil.which("pdftotext") is not None
+    return pdf_ok()
+
+
+def readable(p: Path, pdf: bool) -> bool:
+    suffix = p.suffix.lower()
+    return suffix in TEXT or suffix in readers.READABLE or (pdf and suffix == ".pdf")
 
 
 def skipped(brain) -> list[str]:
@@ -71,7 +81,7 @@ def summary(brain) -> dict:
     done = _brought_in(brain)
     pdf = _pdf_ok()
     new = [p for p in _files(brain) if _key(brain, p) not in done]
-    ready = [p for p in new if p.suffix.lower() in TEXT or (pdf and p.suffix.lower() == ".pdf")]
+    ready = [p for p in new if readable(p, pdf)]
     other = [p for p in new if p not in ready]
     return {"folder": str(folder(brain)), "waiting": len(ready), "names": [p.name for p in ready[:5]],
             "cannot": [p.name for p in other[:5]], "cannot_n": len(other), "pdf_ok": pdf,
@@ -120,6 +130,14 @@ def _read(p: Path) -> tuple[str, str, datetime, dict]:
         if 0 < len(first.strip()) <= 120 and rest.strip():
             return first.strip(), rest.strip(), when, {}
         return p.stem.replace("_", " ").replace("-", " "), body, when, {}
+    if suffix in readers.READABLE:
+        body, title, written = readers.read(p)
+        if not title:
+            first, _, rest = body.partition("\n")
+            first = first.lstrip("# ").strip()
+            title = first if 0 < len(first) <= 120 and rest.strip() else p.stem.replace("_", " ").replace("-", " ")
+            body = rest.strip() if title == first else body
+        return title, body, written or when, {}
     from .reports import clean_pages, pdf_pages
     pages = pdf_pages(p)
     return p.stem.replace("_", " ").replace("-", " "), clean_pages(pages), when, {"pages": len(pages)}
@@ -136,7 +154,7 @@ def bring_in(brain, limit: int = BATCH) -> dict:
     added, failed = [], []
     for p in _files(brain):
         key, suffix = _key(brain, p), p.suffix.lower()
-        if key in done or not (suffix in TEXT or (pdf and suffix == ".pdf")):
+        if key in done or not readable(p, pdf):
             continue
         if len(added) + len(failed) >= limit:
             break
@@ -191,6 +209,15 @@ def welcome(brain) -> dict | None:
     if brain.kv_get("welcome") != "show" or brain.kv_get("welcome_done"):
         return None
     return {"brain_file": str(Path(brain.path).resolve()), "inbox": str(folder(brain)), "pdf_ok": _pdf_ok()}
+
+
+def welcome_again(brain) -> dict:
+    """Bring the getting-started card back, for anyone who put it away too soon."""
+    with brain.lock:
+        brain.kv_set("welcome", "show")
+        brain.db.execute("DELETE FROM kv WHERE key='welcome_done'")
+        brain.db.commit()
+    return {"welcome": welcome(brain), "message": "The welcome is back on Today."}
 
 
 def welcome_done(brain) -> dict:

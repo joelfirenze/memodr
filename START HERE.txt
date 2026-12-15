@@ -10,7 +10,7 @@ WHAT IT NEEDS
 
   - A Mac, Windows or Linux computer, left on while you use Memodr.
     (Used daily on a Mac; Windows and Linux are untested so far.)
-  - Python 3.9 or newer, which is free. The start file checks for it.
+  - Python 3.9 or newer, which is free. The start file checks for it and helps you get it.
   - No AI, no account, no internet. Nothing you write leaves your computer.
     AI is optional. To add it, copy ai-settings.example.txt to ai-settings.txt
     and pick one: a free model on this computer (Ollama, LM Studio) or a
@@ -19,34 +19,47 @@ WHAT IT NEEDS
 
 GETTING STARTED (about 2 minutes)
 
-1. Put this folder where you want to keep it, for example in Documents.
-   You can rename it "Memodr". Everything Memodr keeps will live inside it.
+1. Unzip the download, if you haven't. (Mac: double-click the ZIP. Windows: right-click
+   the ZIP and choose "Extract All".) Then put the folder that appears where you want to
+   keep it, for example in Documents. You can rename it "Memodr". Everything Memodr
+   keeps lives inside it.
 
-2. Double-click "Start Memodr".
+2. Open the folder and double-click "Start Memodr".
      Mac:      Start Memodr.command
      Windows:  Start Memodr.bat
 
-   Mac, the first time only: macOS may say it can't check the file. Right-click
-   "Start Memodr.command", choose Open, then Open again. (On newer Macs: open
-   System Settings > Privacy & Security, scroll down and click "Open Anyway".)
+   The first time only, your computer may be wary of a file from the internet:
+     Mac:     if it says it can't check the file, open System Settings > Privacy &
+              Security, scroll down and click "Open Anyway". (On older Macs: right-click
+              "Start Memodr.command", choose Open, then Open again.)
+     Windows: if it says "Windows protected your PC", click "More info", then "Run anyway".
 
-   If Python isn't on your computer yet, the window says how to get it (free),
-   and opens the page. Install it, then double-click "Start Memodr" again.
+   If Python isn't on your computer yet, the window tells you how to get it (free).
+   Then double-click "Start Memodr" again.
 
 3. Memodr opens in your web browser, with a short welcome. That's it: start writing.
 
-   Leave the small black window open while you use Memodr. Closing it stops Memodr.
-   Next time, just double-click "Start Memodr" again.
+   Leave the small window that opened with it alone while you use Memodr: closing it
+   stops Memodr. (If your computer asks whether to end what's running, say yes.)
+   Next time, double-click "Start Memodr" again. If Memodr is already running, that
+   just opens it in your browser.
 
 
 WHERE YOUR THINGS ARE
 
-  library/inbox/     your Inbox. Drop text, markdown or PDF files in here (things you've
-                     written before), then press "Bring them in" on Memodr's Today page.
-                     Each lands on the date it was written. The welcome card has a button
-                     that opens this folder for you.
+  library/inbox/     your Inbox. Drop things you've written before in here: text, markdown,
+                     Word, TextEdit (RTF), OpenDocument, saved web pages and PDFs. Then press
+                     "Bring them in" on Memodr's Today page. Each lands on the date it was
+                     written. The welcome card has a button that opens this folder for you.
+                     (PDFs work on a Mac as they are; on Windows and Linux they need the free
+                     tool poppler, see the README.)
 
-  data/memodr.db     your brain: everything you write, in one file. Copy it to back up.
+  data/memodr.db     your brain: everything you write, in one file.
+
+  data/backups/      a copy of your brain from each of the last 7 days, made by itself
+                     while Memodr runs. To go back to one: close Memodr's window, copy the
+                     backup into data/, rename it memodr.db (replacing the one there), and
+                     start Memodr again.
 
 
 THINGS TO TRY IN THE WRITING BOX
@@ -60,8 +73,34 @@ THINGS TO TRY IN THE WRITING BOX
 
 ON YOUR PHONE
 
-  See the Doors page in Memodr. Your phone and computer need to be on the same Wi-Fi.
+  In Memodr, open Doors and press "Let my phone in". Then open the address it shows on your
+  phone's browser, on the same Wi-Fi, and type in the pairing key. If your computer asks
+  whether Python may accept incoming connections, choose Allow.
 
 
-Questions, ideas, problems: https://github.com/joelfirenze/memodr
+IF SOMETHING GOES WRONG
+
+  The browser says it can't connect, or Memodr says it has stopped
+      Memodr isn't running. Double-click "Start Memodr" again. Anything you wrote in the
+      meantime is kept in the browser and saved once Memodr is back.
+
+  I closed the browser tab
+      Double-click "Start Memodr" again. It opens the page; it doesn't start a second copy.
+
+  The window closes straight away, or says Memodr's files aren't all here
+      It was opened from inside the ZIP. Unzip it first (step 1), then use the
+      "Start Memodr" in the unzipped folder.
+
+  I put the welcome away and want it back
+      At the bottom of the menu on the left, click "Help: show the welcome again".
+
+  A file in the Inbox won't come in
+      Memodr says which ones it can't read. Open the file and save it as Word, text or PDF
+      (from Pages: File > Export To > Word), and put that in the Inbox instead.
+
+  Something else
+      Copy what the small window says into a new issue at
+      https://github.com/joelfirenze/memodr/issues
+
+
 More detail: README.md and docs/how-it-works.md

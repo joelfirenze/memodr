@@ -24,8 +24,8 @@ Memodr is a prototype, built by one person for their own use. Before you try it:
   To turn it on without a terminal, copy `ai-settings.example.txt` to `ai-settings.txt`, pick a provider in it, and start Memodr again. Separately, you can let Claude (Claude Code, or any app that supports MCP) read and add to your brain from a chat: see *The doors*.
 
 **Good to know**
-- **Phones and tablets** use Memodr in their browser over your home Wi-Fi, while your computer runs it. There's no app to install, and it doesn't reach you away from home unless you set up something like Tailscale. To turn this on, start Memodr from a terminal with `--lan`.
-- **PDFs** need the free tool poppler (`brew install poppler` on a Mac); scanned PDFs also need tesseract. Text and markdown files need nothing.
+- **Phones and tablets** use Memodr in their browser over your home Wi-Fi, while your computer runs it. There's no app to install, and it doesn't reach you away from home unless you set up something like Tailscale. To turn this on, press **Let my phone in** on the Doors page (or start Memodr from a terminal with `--lan`).
+- **Files you've already written** come in through the Inbox: text, markdown, Word, RTF (TextEdit), OpenDocument and saved web pages need nothing extra. **PDFs** work on a Mac as they are; on Windows and Linux they need the free tool poppler. Scanned PDFs need poppler and tesseract (`brew install poppler tesseract` on a Mac).
 - **The internet is used only if you ask for it:** following podcasts (their feeds, and Apple's podcast directory to find a show), opening links, and Claude if you turn it on.
 - **Some importers fit the author's own exports**: Medium, Google Play Books, Amazon's Kindle data export, a foresight-report catalogue. The author's library isn't in the download, so a fresh Memodr starts empty. The Inbox is the general way in.
 - **Date words are English** (*by friday*, *in 2 weeks*, *end of month*).
@@ -33,20 +33,24 @@ Memodr is a prototype, built by one person for their own use. Before you try it:
 
 ## Get started (no coding needed)
 
-1. **Download it.** On this page, click the green **Code** button, then **Download ZIP**. Unzip it.
+1. **Download it.** On this page, click the green **Code** button, then **Download ZIP**. Unzip it (Mac: double-click it; Windows: right-click it → **Extract All**).
 2. **Put the folder where you want to keep it**, for example in Documents, and rename it `Memodr` if you like. Everything Memodr keeps lives inside it.
 3. **Double-click `Start Memodr`**: `Start Memodr.command` on a Mac, `Start Memodr.bat` on Windows.
-   - *Mac, first time only:* if macOS says it can't check the file, right-click it, choose **Open**, then **Open** again (on newer Macs: System Settings → Privacy & Security → **Open Anyway**).
-   - If Python isn't installed yet, the window tells you how to get it (free) and opens the page. Install it, then double-click `Start Memodr` again.
+   - *First time only:* on a Mac, if macOS says it can't check the file, go to System Settings → Privacy & Security → **Open Anyway** (older Macs: right-click it, choose **Open**, then **Open** again). On Windows, if it says *Windows protected your PC*, click **More info** → **Run anyway**.
+   - If Python isn't installed yet, the window walks you through getting it (free). Then double-click `Start Memodr` again.
+   - If it was opened from inside the ZIP, the window says so and how to fix it.
 4. **Memodr opens in your browser** with a short welcome. Start writing.
 
-Leave the small window open while you use Memodr; closing it stops Memodr. Next time, double-click `Start Memodr` again.
+Leave the small window open while you use Memodr; closing it stops Memodr, and the page then says so. Next time, double-click `Start Memodr` again: if Memodr is already running, that just opens it in your browser. If something else is using Memodr's usual port, it picks the next free one.
 
 **Where your things are:**
-- `library/inbox/`: your **Inbox**. Drop text, markdown or PDF files there (things you've already written) and press *Bring them in* on the Today page. Each lands on the date it was written. The welcome card has a button that opens the folder.
-- `data/memodr.db`: your brain, all in one file. Copy it to back up.
+- `library/inbox/`: your **Inbox**. Drop text, markdown, Word, RTF, OpenDocument, web-page or PDF files there (things you've already written) and press *Bring them in* on the Today page. Each lands on the date it was written. The welcome card has a button that opens the folder.
+- `data/memodr.db`: your brain, all in one file.
+- `data/backups/`: a copy of your brain from each of the last 7 days, made by itself while Memodr runs.
 
-[START HERE.txt](START%20HERE.txt) has the same steps, plus things to try.
+Put the welcome away too soon? **Help** at the bottom of the menu brings it back.
+
+[START HERE.txt](START%20HERE.txt) has the same steps, things to try, and what to do if something goes wrong.
 
 ## Run it from a terminal
 
@@ -73,7 +77,7 @@ Everything writes to one SQLite file.
 | Door | How |
 |---|---|
 | **Browser** (desktop) | The full app. Press `N` anywhere to capture, `/` to search. |
-| **Phone / tablet** | `serve --lan`, open the LAN address, enter the key, then *Add to Home Screen*. Captures made offline queue on the device and sync with their original time. |
+| **Phone / tablet** | *Let my phone in* on Doors (or `serve --lan`), open the LAN address, enter the key, then *Add to Home Screen*. Captures made offline queue on the device and sync with their original time. |
 | **Terminal** | `bin/memodr add "need to call mum by friday #family"`, `bin/memodr today`, `bin/memodr ask "what was I doing a year ago?"`, `bin/memodr ahead`, `bin/memodr done 12` |
 | **Claude** (MCP) | `claude mcp add memodr -- "$PWD/bin/memodr" mcp` (add `--demo` to try it on sample data). Tools: `remember`, `recall`, `look_back`, `today_brief`, `look_ahead`, `update_loop`, `grade_prediction`, `listening`, `mark_episode`, `reading_deck`, `answer_reading_card`, `reading_now`, `threads`, `to_read`, `answer_to_read`. |
 | **Any web page** | The bookmarklet on the Doors page captures the current page's title and link. |

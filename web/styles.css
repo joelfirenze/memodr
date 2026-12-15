@@ -668,3 +668,12 @@ button.link:hover { color: var(--ink); text-decoration-color: currentColor; }
 .comes-back { font-size: 14px; color: var(--ink-2); margin: 8px 0; }
 
 .section-note { font-size: 13.5px; margin: -4px 0 8px; }
+
+/* Memodr has stopped or is out of reach */
+.down { position: fixed; z-index: 60; left: 50%; top: 12px; transform: translateX(-50%); width: min(640px, calc(100vw - 24px));
+  background: var(--surface); color: var(--ink); border: 1px solid var(--back); border-left-width: 4px; border-radius: 10px;
+  padding: 12px 14px; font-size: 14px; line-height: 1.45; box-shadow: 0 6px 24px rgba(0,0,0,.12); }
+.down .btn { margin-left: 6px; }
+.linkish { background: none; border: 0; padding: 0; margin-top: 6px; font: inherit; color: inherit; text-decoration: underline;
+  text-underline-offset: 2px; cursor: pointer; opacity: .8; }
+.linkish:hover { opacity: 1; }

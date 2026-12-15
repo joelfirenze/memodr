@@ -13,13 +13,14 @@ import secrets
 import socket
 import sys
 import threading
+import urllib.request
 import webbrowser
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import inbox, podcasts, reading
+from . import backup, inbox, podcasts, reading
 from .brain import Brain
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +47,46 @@ def load_key(data_dir: Path) -> str:
     return path.read_text().strip()
 
 
-def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
+class PhoneDoor:
+    """The way in for phones and tablets: a second listener on this computer's Wi-Fi address, opened and closed
+    from the Doors page, so nobody needs a terminal. (Started with --lan, Memodr listens everywhere already.)"""
+
+    def __init__(self, port: int, always: bool = False):
+        self.port, self.always, self.handler, self.httpd, self.ip = port, always, None, None, None
+
+    @property
+    def on(self) -> bool:
+        return self.always or self.httpd is not None
+
+    def url(self) -> str | None:
+        ip = lan_ip() if self.always else self.ip
+        return f"http://{ip}:{self.port}" if self.on and ip else None
+
+    def open(self) -> None:
+        if self.always:
+            return
+        ip = lan_ip()
+        if not ip or ip.startswith("127."):
+            raise ValueError("This computer isn't on a Wi-Fi or other network right now, so a phone can't reach it.")
+        if self.httpd and self.ip == ip:
+            return
+        self.close()
+        try:
+            self.httpd = ThreadingHTTPServer((ip, self.port), self.handler)
+        except OSError as e:
+            raise ValueError(f"Couldn't open Memodr to your Wi-Fi: {e}") from None
+        self.ip = ip
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        if self.httpd:
+            self.httpd.shutdown()
+            self.httpd.server_close()
+        self.httpd = self.ip = None
+
+
+def make_handler(brain: Brain, key: str, port: int, lan, demo: bool):
+    door = lan if isinstance(lan, PhoneDoor) else PhoneDoor(port, always=bool(lan))
     routes: list[tuple[str, re.Pattern, callable]] = []
 
     def route(method: str, pattern: str):
@@ -58,7 +98,8 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
     # ── API ──
     @route("GET", "/api/health")
     def health(h, body, q):
-        return {"ok": True, "name": "memodr", "llm": brain.llm is not None, "demo": demo}  # llm: True/False, kept for clients
+        return {"ok": True, "name": "memodr", "llm": brain.llm is not None, "demo": demo,  # llm: True/False, kept for clients
+                "root": str(ROOT)}
 
     @route("GET", "/api/today")
     def today(h, body, q):
@@ -104,11 +145,11 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
 
     @route("GET", "/api/doors")
     def doors(h, body, q):
-        ip = lan_ip()
         local = h.client_address[0] in LOCAL
         cmd = str(ROOT / 'bin' / 'memodr')
         return {
-            "port": port, "lan": lan, "lan_url": f"http://{ip}:{port}" if ip and lan else None,
+            "port": port, "lan": door.on, "lan_url": door.url(), "lan_fixed": door.always,
+            "network": bool(lan_ip()) and not (lan_ip() or "").startswith("127."),
             "local_url": f"http://localhost:{port}", "key": key if local else None,
             "cli": cmd, "root": str(ROOT), "mcp": f"claude mcp add memodr -- {cmd} mcp" + (" --demo" if demo else ""),
             "llm": brain.llm is not None, "llm_name": getattr(brain.llm, "name", None),
@@ -219,6 +260,22 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
             return inbox.reveal(brain)
         raise ValueError("action must be bring_in, skip, unskip or reveal")
 
+    @route("POST", "/api/doors/phone")
+    def _phone(h, body, q):
+        """Let phones and tablets in (or shut them out again), from this computer only."""
+        if h.client_address[0] not in LOCAL:
+            raise PermissionError("only the computer running Memodr can change this")
+        on = bool(body.get("on"))
+        door.open() if on else door.close()
+        with brain.lock:
+            brain.kv_set("phone_door", on)
+            brain.db.commit()
+        return doors(h, {}, {})
+
+    @route("POST", "/api/welcome/show")
+    def _welcome_show(h, body, q):
+        return inbox.welcome_again(brain)
+
     @route("POST", "/api/welcome/done")
     def _welcome_done(h, body, q):
         return inbox.welcome_done(brain)
@@ -320,33 +377,64 @@ def make_handler(brain: Brain, key: str, port: int, lan: bool, demo: bool):
     return Handler
 
 
+def _whos_there(port: int) -> dict | None:
+    """What's answering on this port on this computer, if it's a Memodr."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as r:
+            got = json.loads(r.read() or b"{}")
+            return got if got.get("name") == "memodr" else {}
+    except Exception:
+        return None
+
+
 def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False, open_browser: bool = False) -> None:
     key = load_key(brain.path.parent)
     host = "0.0.0.0" if lan else "127.0.0.1"
-    try:
-        httpd = ThreadingHTTPServer((host, port), make_handler(brain, key, port, lan, demo))
-    except OSError:  # most often: Memodr is already running (another window), so just show it
-        print(f"\n  Something is already using port {port}. If it's Memodr, it's already running:")
-        print(f"  http://localhost:{port}\n")
-        if open_browser:
-            webbrowser.open(f"http://localhost:{port}")
+    door = PhoneDoor(port, always=lan)
+    httpd = None
+    for p in range(port, port + 20):
+        door.port = p
+        try:
+            httpd = ThreadingHTTPServer((host, p), make_handler(brain, key, p, door, demo))
+            port = p
+            break
+        except OSError:
+            who = _whos_there(p)
+            if who and who.get("root", str(ROOT)) == str(ROOT) and who.get("demo", False) == demo:
+                print(f"\n  Memodr is already running, so there's nothing more to start. It's here:")
+                print(f"  http://localhost:{p}\n")
+                if open_browser:
+                    webbrowser.open(f"http://localhost:{p}")
+                    print("  (Opened it in your browser. You can close this window.)\n")
+                return
+            # something else has this port (another program, or a Memodr in another folder): try the next one
+    if httpd is None:
+        print(f"\n  Couldn't find a free port between {port} and {port + 19}. Restart the computer and try again.\n")
         return
+    door.handler = httpd.RequestHandlerClass
     box = inbox.ensure(brain)
     threading.Thread(target=podcasts.keep_fresh, args=(brain,), daemon=True).start()  # new episodes, every few hours
-    ip = lan_ip()
+    if not demo:
+        threading.Thread(target=backup.keep_going, args=(brain,), daemon=True).start()  # a copy a day, in data/backups
+    if not lan and brain.kv_get("phone_door"):  # phones were let in last time: let them in again
+        try:
+            door.open()
+        except ValueError as e:
+            print(f"  (Phones can't get in right now: {e})")
     print(f"\n  Memodr is awake {'(demo brain)' if demo else ''}")
     print(f"  ├─ this computer   http://localhost:{port}")
-    if lan and ip:
-        print(f"  ├─ phone / tablet  http://{ip}:{port}   (same Wi-Fi)")
+    if door.url():
+        print(f"  ├─ phone / tablet  {door.url()}   (same Wi-Fi)")
         print(f"  ├─ pairing key     {key}")
     else:
-        print("  ├─ other devices   restart with --lan to open it to your Wi-Fi")
+        print("  ├─ phone / tablet  off: turn it on from the Doors page")
     print(f"  ├─ brain file      {brain.path.resolve()}")
     print(f"  ├─ inbox folder    {box}   (drop writing here, then bring it in from Today)")
     print(f"  └─ AI              {f'{brain.llm.name}, {brain.llm.where}' if brain.llm else 'off: Memodr works fully without it (see ai-settings.example.txt)'}\n")
     if open_browser:
         threading.Timer(0.6, webbrowser.open, args=(f"http://localhost:{port}",)).start()
-        print("  Leave this window open while you use Memodr. Close it (or press Ctrl+C) to stop.\n")
+        print("  Leave this window open while you use Memodr. To stop Memodr, close this window")
+        print("  (if your computer asks whether to end what's running, say yes). Next time, open Start Memodr again.\n")
     print("", end="", flush=True)  # show the status now, even when the output isn't a terminal
     try:
         httpd.serve_forever()

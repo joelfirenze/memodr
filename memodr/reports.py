@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from collections import Counter
 from datetime import datetime
@@ -33,12 +34,32 @@ _CREDIT = re.compile(r"(/|©|\b(photo|image|cover|credits?)\b:?)\s*(\w[\w .-]*\s
 
 
 # ── text out of PDFs ──────────────────────────────────────────────────────
+# On a Mac, PDFKit (built in) reads PDFs when poppler isn't installed, so PDFs need nothing extra there.
+_PDFKIT = """ObjC.import("Quartz");
+function run(argv) {
+  const d = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[0]));
+  if (!d || d.isNil()) throw new Error("not a PDF");
+  const out = [];
+  for (let i = 0; i < d.pageCount; i++) { const s = d.pageAtIndex(i).string; out.push(s && !s.isNil() ? s.js : ""); }
+  return out.join("\\f") + "\\f";
+}"""
+
+
+def pdf_ok() -> bool:
+    """Can this computer read the text out of a PDF?"""
+    return bool(shutil.which("pdftotext") or (sys.platform == "darwin" and shutil.which("osascript")))
+
+
 def pdf_pages(path: Path) -> list[str]:
     exe = shutil.which("pdftotext")
-    if not exe:
-        raise RuntimeError("reading PDFs needs poppler's pdftotext (brew install poppler)")
-    out = subprocess.run([exe, "-enc", "UTF-8", "-eol", "unix", str(path), "-"], capture_output=True,
-                         check=True, timeout=600).stdout.decode("utf-8", "replace")
+    if exe:
+        out = subprocess.run([exe, "-enc", "UTF-8", "-eol", "unix", str(path), "-"], capture_output=True,
+                             check=True, timeout=600).stdout.decode("utf-8", "replace")
+    elif sys.platform == "darwin" and shutil.which("osascript"):
+        out = subprocess.run(["osascript", "-l", "JavaScript", "-e", _PDFKIT, str(path)], capture_output=True,
+                             check=True, timeout=600).stdout.decode("utf-8", "replace")
+    else:
+        raise RuntimeError("reading PDFs on this computer needs poppler's pdftotext (free; see the README)")
     pages = out.split("\f")
     pages = pages[:-1] if pages and not pages[-1].strip() else pages
     if sum(len(p.strip()) for p in pages) < 80 * max(len(pages), 1):  # pictures of text, like a deck of cards

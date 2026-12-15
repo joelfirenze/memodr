@@ -91,13 +91,36 @@ async function api(path, { body } = {}) {
   try {
     res = await fetch(path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
   } catch {  // still a TypeError, so captures made offline queue up as before
-    throw new TypeError("can't reach Memodr. Is it running? (Double-click Start Memodr.) Nothing was saved");
+    setDown(true);
+    throw new TypeError(onThisComputer() ? "Memodr has stopped. Open Start Memodr again" : "can't reach Memodr on your computer");
   }
+  setDown(res.headers.get('X-Memodr-Offline') === '1');  // the service worker's last-seen copy: Memodr isn't answering
   if (res.status === 401) { showPair(); throw new Error('unpaired'); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
+// Memodr stopped (its window closed) or out of reach: say so plainly, and how to fix it.
+const onThisComputer = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+function setDown(down) {
+  const el = $('#down');
+  if (!el || el.hidden === !down) return;
+  el.hidden = !down;
+  el.innerHTML = !down ? '' : onThisComputer()
+    ? `<b>Memodr has stopped.</b> Its window was closed, or the computer restarted. Open <b>Start Memodr</b> in your Memodr folder to carry on.
+       Anything you write meanwhile is kept in this browser and saved when Memodr is back. <button class="btn small" data-act="retry">Try again</button>`
+    : `<b>Can't reach Memodr.</b> Check that your computer is on, Memodr's window is open there, and this phone is on the same Wi-Fi.
+       Anything you write meanwhile is kept on this device and saved when Memodr is back. <button class="btn small" data-act="retry">Try again</button>`;
+  if (!down && queue().length) flushQueue();
+}
+async function checkBack() {  // when you come back to the page: is Memodr there, and did files land in the Inbox?
+  try {
+    await api('/api/health');
+  } catch { return; }
+  if (state.view === 'today' && $('#inbox')) renderInbox(await api('/api/inbox').catch(() => null));
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBack(); });
+window.addEventListener('focus', () => checkBack());
 const localISO = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 6e4).toISOString().slice(0, 19);
 const deviceSource = () => (matchMedia('(pointer: coarse)').matches && innerWidth < 900 ? 'phone' : 'web');
 const queue = () => JSON.parse(localStorage.getItem(QUEUE) || '[]');
@@ -221,7 +244,9 @@ function mountComposer(el, { ref = null, prefill = '', autofocus = false, inShee
 }
 
 function noticedHTML(res, inSheet) {
-  if (res.queued) return `<div class="noticed"><h4>Saved on this device</h4><ul><li>You're offline. It'll sync to your brain when you're back.</li></ul></div>`;
+  if (res.queued) return `<div class="noticed"><h4>Kept on this device for now</h4><ul><li>${onThisComputer()
+    ? 'Memodr has stopped, so this is waiting in your browser. Open <b>Start Memodr</b> and it goes into your brain.'
+    : "Memodr isn't reachable, so this is waiting on this device. It goes into your brain when Memodr is back."}</li></ul></div>`;
   const items = (res.noticed || []).map((n) => `<li>• ${esc(n)}</li>`);
   const conns = (res.connections || []).map((c) => `<li class="conn" data-act="entry" data-id="${c.id}"><span class="muted">↺ ${esc(c.ago)}</span> <span class="serif">${esc(trim(label(c), 96))}</span></li>`);
   if (!items.length && !conns.length) items.push('<li>Saved. Nothing to schedule; it will come back when it matters.</li>');
@@ -338,7 +363,10 @@ async function route() {
   try {
     await views[v]();
   } catch (e) {
-    if (e.message !== 'unpaired') view.innerHTML = `<div class="page-head"><h1>Can't reach your brain</h1><p class="lede">${esc(e.message)}. Is Memodr running? Double-click <b>Start Memodr</b> in your Memodr folder, or run <code>bin/memodr serve</code>.</p></div>`;
+    if (e.message !== 'unpaired') view.innerHTML = `<div class="page-head"><h1>Can't reach your brain</h1><p class="lede">${onThisComputer()
+      ? 'Memodr has stopped. Open <b>Start Memodr</b> in your Memodr folder (double-click it), then press Try again.'
+      : 'Check that your computer is on, Memodr\'s window is open there, and you\'re on the same Wi-Fi.'}</p>
+      <p class="muted">${esc(e.message)}</p><p><button class="btn" data-act="retry">Try again</button></p></div>`;
   }
   view.focus({ preventScroll: true });
   scrollTo(0, 0);
@@ -652,10 +680,14 @@ function renderStart(w) {
         a year from now, or on the day you said. Try <code>todo: call Sam by friday</code> or <code>future me in 6 months: how's the new job?</code></li>
       <li><b>Bring in what you've already written.</b> Put text, markdown${w.pdf_ok ? ' or PDF' : ''} files in your Inbox folder, then come back here and press <i>Bring them in</i>.
         Each one lands on the date it was written.
+        Word, TextEdit and web-page files work too.
         <div class="start-path"><button class="btn small" data-act="inbox-open">Open the Inbox folder</button> <span class="muted">${esc(w.inbox)}</span></div></li>
-      <li><b>Everything stays on this computer</b>, in one file: <span class="muted">${esc(w.brain_file)}</span>. Copy that file to back up.</li>
-      <li><b>On your phone too?</b> The <a href="#/doors">Doors</a> page shows how.</li>
+      <li><b>Everything stays on this computer</b>, in one file: <span class="muted">${esc(w.brain_file)}</span>.
+        Memodr keeps a copy of it every day, in the <i>backups</i> folder next to it.</li>
+      <li><b>Leave Memodr's small window open</b> while you use it. Closing it stops Memodr. Next time, open <b>Start Memodr</b> again.</li>
+      <li><b>On your phone too?</b> On the <a href="#/doors">Doors</a> page, press <i>Let my phone in</i>.</li>
     </ol>
+    <p class="muted" style="font-size:13px;margin:8px 0 0">Put this away whenever you like. <i>Help</i>, at the bottom of the menu, brings it back.</p>
     <div class="actions"><button class="btn small primary" data-act="welcome-done">Got it</button></div></section>`;
 }
 // Files dropped in the Inbox folder, waiting to come in.
@@ -667,8 +699,9 @@ function renderInbox(w) {
   el.innerHTML = `<section class="listen inbox" aria-labelledby="inbox-h">
     <div class="listen-head"><span class="glyph" aria-hidden="true">⇩</span><h2 id="inbox-h">Inbox</h2><span class="count">${n}</span></div>
     ${n ? `<p class="inbox-names">${w.names.map(esc).join(' · ')}${more > 0 ? ` and ${more} more` : ''}</p>` : ''}
-    ${w.cannot_n ? `<p class="muted inbox-cannot">${w.cannot_n} file${w.cannot_n === 1 ? '' : 's'} Memodr can't read yet (${w.cannot.map(esc).join(', ')}).
-      It reads text and markdown files${w.pdf_ok ? ' and PDFs' : ', and PDFs once the free tool poppler is installed (see the README)'}.</p>` : ''}
+    ${w.cannot_n ? `<p class="muted inbox-cannot">${w.cannot_n} file${w.cannot_n === 1 ? '' : 's'} Memodr can't read (${w.cannot.map(esc).join(', ')}).
+      It reads text, markdown, Word, RTF, OpenDocument and web-page files${w.pdf_ok ? ' and PDFs' : ', and PDFs once the free tool poppler is installed (see the README)'}.
+      To bring one in, open it and save it as one of those: from Pages, <i>File → Export To → Word</i>. Pictures and videos stay where they are.</p>` : ''}
     <div class="actions">${n ? `<button class="btn small primary" data-act="inbox-in">Bring ${n === 1 ? 'it' : 'them'} in</button>` : ''}
       <button class="btn small" data-act="inbox-skip" title="Leave ${w.groups.length === 1 ? esc(w.groups[0]) : 'these'} alone. Nothing is moved or deleted.">Skip ${w.one_folder ? 'this folder' : n + w.cannot_n === 1 ? 'it' : 'them'}</button>
       <button class="btn small ghost" data-act="inbox-open">Open the folder</button></div></section>`;
@@ -1102,8 +1135,12 @@ async function viewDoors() {
       <div class="door"><div class="icon">📱</div><h3>Phone and tablet</h3>
         ${d.lan_url ? `<p>On the same Wi-Fi, open this address, enter the pairing key, then <b>Share → Add to Home Screen</b> so it works like an app. Captures made offline sync when you reconnect.</p>${code(d.lan_url)}
           ${d.key ? `<p>Pairing key:</p>${code(d.key)}` : `<p>${paired ? '✓ This device is paired.' : 'This device needs the pairing key.'}</p>`}`
-          : `<p>Memodr is only listening on this computer. Restart it open to your Wi-Fi (devices need a pairing key):</p>${code(`cd ${d.root}\nbin/memodr serve${d.demo ? ' --demo' : ''} --lan`)}
-             <p class="muted" style="font-size:13px">Away from home, run it on an always-on machine and connect over Tailscale.</p>`}</div>
+          : `<p>Phones and tablets can't get in yet: Memodr only listens to this computer.</p>
+             ${d.key ? (d.network ? `<p><button class="btn primary" data-act="phone-on">Let my phone in</button></p>
+             <p class="muted" style="font-size:13px">Your phone then needs the pairing key shown here, and the same Wi-Fi as this computer. If your computer asks whether Python may accept incoming connections, choose <b>Allow</b>.</p>`
+               : `<p class="muted">This computer isn't on a Wi-Fi network right now. Join one, then come back here.</p>`) : ''}
+             <p class="muted" style="font-size:13px">Away from home, run it on an always-on machine and connect over Tailscale.</p>`}
+        ${d.lan_url && d.key && !d.lan_fixed ? `<p><button class="btn small ghost" data-act="phone-off">Shut phones out again</button></p>` : ''}</div>
       <div class="door"><div class="icon">⌨︎</div><h3>Terminal</h3><p>Capture without leaving the keyboard, and get your brief in the shell.</p>
         ${code(`cd ${d.root}\nbin/memodr add "need to call mum by friday #family"${d.demo ? ' --demo' : ''}\nbin/memodr today${d.demo ? ' --demo' : ''}\nbin/memodr ask "what was I doing a year ago?"${d.demo ? ' --demo' : ''}`)}</div>
       <div class="door"><div class="icon">✳︎</div><h3>Claude (MCP)</h3><p>Let Claude read and write your brain: “what's on my plate today?”, “remember that…”, “what did I think about this last spring?”</p>
@@ -1190,7 +1227,8 @@ function railFoot(st) {
   if (!st) return;
   $('#rail-foot').innerHTML = `<b>${st.total_entries}</b> entries${st.first_entry ? ` since ${esc(fmtDay(st.first_entry))}` : ''}<br>
     <b>${st.open_loops}</b> open loops · <b>${st.loops_closed_week}</b> closed this week<br>
-    active <b>${st.active_days_14}</b> of the last 14 days`;
+    active <b>${st.active_days_14}</b> of the last 14 days<br>
+    <button class="linkish" data-act="welcome-show">Help: show the welcome again</button>`;
 }
 
 // ── one click handler for every action ─────────────────────────────────────
@@ -1318,6 +1356,14 @@ document.addEventListener('click', async (ev) => {
       case 'inbox-unskip': renderInbox((await api('/api/inbox', { body: { action: 'unskip', names: JSON.parse(el.dataset.names || '[]') } })).inbox); break;
       case 'inbox-open': toast((await api('/api/inbox', { body: { action: 'reveal' } })).message); break;
       case 'welcome-done': await api('/api/welcome/done', { body: {} }); renderStart(null); break;
+      case 'welcome-show': await api('/api/welcome/show', { body: {} }); if (location.hash.replace(/^#\/?/, '').split('?')[0] === 'today') route(); else location.hash = '#/today'; break;
+      case 'retry': location.reload(); break;
+      case 'phone-on': case 'phone-off': {
+        el.disabled = true;
+        try { await api('/api/doors/phone', { body: { on: el.dataset.act === 'phone-on' } }); } finally { el.disabled = false; }
+        await viewDoors();
+        break;
+      }
       case 'deck-none': renderDeck(await api('/api/deck/now', { body: { action: 'none' } })); break;
       case 'deck-next': state.deckRest = false; renderDeck(); break;
       case 'deck-rest': state.deckRest = true; renderDeck(); break;

@@ -16,7 +16,7 @@ Memodr is a second brain that looks both ways: **back** at what you wrote, read 
 
 - **One file.** Everything lives in one SQLite database (`data/memodr.db`, WAL mode). Back it up by copying it.
 - **One class.** Every door (the web server, the command line, the MCP server for Claude) calls the same `Brain` class. None of them touches the database directly, so they all behave the same way.
-- **Standard library only.** Python 3.9+, `http.server`, `sqlite3`, plain JavaScript in the browser. Nothing to install for the core. Two optional extras: poppler's `pdftotext` for PDF reports, and the `anthropic` package for the Claude layer.
+- **Standard library only.** Python 3.9+, `http.server`, `sqlite3`, plain JavaScript in the browser. Nothing to install for the core. Optional extras: poppler's `pdftotext` for PDFs off a Mac (a Mac reads them with its built-in PDFKit), and the `anthropic` package for the Claude layer.
 
 ## 1. Putting things in
 
@@ -57,7 +57,9 @@ The importers that feed them:
 | `memodr reports CATALOGUE.json` (`reports.py`) | a catalogue of PDFs and web pages | reports, on the day each was published; text via `pdftotext`, with OCR as a fallback for decks |
 | `memodr follow SHOW` (`podcasts.py`) | a show's public RSS feed | episodes, but only once you say you played one |
 
-**The Inbox** (`inbox.py`) is the no-terminal way in: a plain folder, `library/inbox/`, created on first start. Drop text, markdown or PDF files there and Today offers *Bring them in*; each comes in once, as an article on its own date, and the files stay where they are. A first start also shows a welcome card pointing to the Inbox and to the brain file, until you put it away.
+**The Inbox** (`inbox.py`) is the no-terminal way in: a plain folder, `library/inbox/`, created on first start. Drop text, markdown, Word, RTF, OpenDocument, web-page or PDF files there (`readers.py` reads the office formats with the standard library) and Today offers *Bring them in*; each comes in once, as an article on its own date (a Word file's own *created* date when it has one), and the files stay where they are. Coming back to the page checks the Inbox again. A first start also shows a welcome card pointing to the Inbox and to the brain file, until you put it away; *Help* in the menu brings it back.
+
+**Safety nets for a first-timer.** The start files check that the folder was unzipped and can be saved to, and walk through getting Python. A second start finds the Memodr already running (it asks `/api/health`, which names the folder) and just opens it; another program on the port moves Memodr to the next free one. While it runs, `backup.py` copies the brain into `data/backups/` once a day with SQLite's backup API and keeps seven. When Memodr stops, the page says so in plain words (the service worker marks its last-seen copies with `X-Memodr-Offline`), and anything written meanwhile waits in the browser. *Let my phone in* on Doors opens a second listener on the computer's Wi-Fi address (`PhoneDoor` in `server.py`), remembered for next time, so phones need no terminal.
 
 Saved originals (PDFs and the like) sit in `library/`. The server hands them back at `/library/…` so an entry can link to its PDF.
 
