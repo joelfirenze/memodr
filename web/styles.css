@@ -427,9 +427,10 @@ details.table th, details.table td { text-align: left; padding: 4px 8px; border-
 .toast {
   position: fixed; left: 50%; bottom: calc(24px + var(--safe-b)); transform: translate(-50%, 140%); z-index: 70;
   background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px;
-  box-shadow: var(--shadow-lift); transition: transform .25s ease; max-width: calc(100vw - 32px);
+  box-shadow: var(--shadow-lift); max-width: calc(100vw - 32px);
+  opacity: 0; visibility: hidden; transition: transform .25s ease, opacity .25s ease, visibility 0s linear .25s;
 }
-.toast.show { transform: translate(-50%, 0); }
+.toast.show { transform: translate(-50%, 0); opacity: 1; visibility: visible; transition: transform .25s ease, opacity .25s ease; }
 .pair { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: var(--bg); padding: 20px; }
 .pair-card { width: min(380px, 100%); text-align: center; display: grid; gap: 14px; justify-items: center; }
 .pair-card p { color: var(--ink-2); margin: 0; }
