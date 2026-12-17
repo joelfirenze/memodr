@@ -115,5 +115,38 @@ class ClippingsTest(unittest.TestCase):
         self.assertIn(("clipping", "Clippings"), self.brain.HISTORY_KINDS)
 
 
+    def test_web_archive_page(self):
+        page = ("<html><head><title>Ports at night</title></head><body><article><p>"
+                + "The night shift at the port moves more boxes than the day. " * 20 + "</p></article></body></html>")
+        qp = page.replace("=", "=3D")
+        mht = ("From: <Saved by Blink>\r\nSnapshot-Content-Location: https://example.com/ports?x=1\r\n"
+               "Subject: Ports\r\nDate: Wed, 28 Apr 2021 02:20:30 -0000\r\nMIME-Version: 1.0\r\n"
+               'Content-Type: multipart/related;\r\n\ttype="text/html";\r\n\tboundary="XX"\r\n\r\n'
+               "--XX\r\nContent-Type: text/html\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+               f"{qp}\r\n--XX\r\nContent-Type: text/css\r\n\r\n.x {{ border-radius: 50%; }}\r\n--XX--\r\n")
+        path = self.dir / "ports.mhtml.html"
+        path.write_text(mht, encoding="utf-8")
+        pg = clippings.read_page(path)
+        self.assertEqual((pg["title"], pg["url"]), ("Ports at night", "https://example.com/ports?x=1"))
+        self.assertEqual(pg["saved"].date().isoformat(), "2021-04-28")
+        self.assertNotIn("border-radius", pg["body"])
+
+    def test_markdown_tables_and_menus_flattened(self):
+        path = self.dir / "table.md"
+        path.write_text("# Rates\n\n- [Sport](http://x.com/sport)\n\n| Year | Rate |\n|------|------|\n| 2015 | 2.5% |\n"
+                        "|      |      |\n\nThe rate held.\n", encoding="utf-8")
+        body = clippings.read_markdown_clip(path)["body"]
+        self.assertEqual(body, "Year Rate\n2015 2.5%\n\nThe rate held.")
+
+    def test_refresh_keeps_the_entry(self):
+        clippings.import_pages(self.brain, self.dir)
+        path = self.dir / "Cities.htm"
+        eid = self.brain._one("SELECT id FROM entries WHERE text LIKE 'Cities and the Sea%'")[0]
+        path.write_text(LD.replace("harbour", "port"), encoding="utf-8")
+        res = clippings.import_pages(self.brain, self.dir, refresh=True)
+        self.assertEqual((res["added"], res["refreshed"]), ([], 1))
+        self.assertIn("The port grew", self.brain._one("SELECT text FROM entries WHERE id=?", (eid,))[0])
+
+
 if __name__ == "__main__":
     unittest.main()

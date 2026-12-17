@@ -420,6 +420,7 @@ def serve(brain: Brain, port: int = 8765, lan: bool = False, demo: bool = False,
     door.handler = httpd.RequestHandlerClass
     box = inbox.ensure(brain)
     threading.Thread(target=podcasts.keep_fresh, args=(brain,), daemon=True).start()  # new episodes, every few hours
+    threading.Thread(target=brain.warm, daemon=True).start()  # search is ready by the time you need it
     if not demo:
         threading.Thread(target=backup.keep_going, args=(brain,), daemon=True).start()  # a copy a day, in data/backups
     if not lan and brain.kv_get("phone_door"):  # phones were let in last time: let them in again

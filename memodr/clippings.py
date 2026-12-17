@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -173,9 +173,41 @@ def _decode(raw: bytes) -> str:
     return raw.decode("cp1252", errors="replace")
 
 
+MAX_BODY = 200_000  # characters: a long report's worth; past that a page is mostly tables or leftovers
+
+
+def _trim(body: str) -> str:
+    return body if len(body) <= MAX_BODY else body[:MAX_BODY].rsplit("\n", 1)[0] + "\n\n[…the rest was left out]"
+
+
+def _unarchive(raw: bytes) -> tuple[str, str, datetime | None]:
+    """A page saved as a web archive (Chrome's "Webpage, single file") is an email-style bundle: the page
+    sits inside it, encoded. Returns the page, the address it was saved from and the day, or the raw page."""
+    if b"multipart/related" not in raw[:3000]:
+        return _decode(raw), "", None
+    import email
+    from email.utils import parsedate_to_datetime
+    msg = email.message_from_bytes(raw)
+    part = next((x for x in msg.walk() if x.get_content_type() == "text/html"), None)
+    data = part.get_payload(decode=True) if part else None
+    if not data:
+        return _decode(raw), "", None
+    try:
+        html = data.decode(part.get_content_charset() or "utf-8")
+    except (LookupError, UnicodeDecodeError):
+        html = _decode(data)
+    try:
+        day = parsedate_to_datetime(msg["Date"]) if msg["Date"] else None
+        if day:  # "-0000" comes back without a zone, and it means UTC
+            day = (day if day.tzinfo else day.replace(tzinfo=timezone.utc)).astimezone().replace(tzinfo=None)
+    except (TypeError, ValueError):
+        day = None
+    return html, str(msg["Snapshot-Content-Location"] or msg["Content-Location"] or ""), day
+
+
 def read_page(path: Path) -> dict:
     """What a saved page holds: title, body, publication, author, published, url, saved."""
-    html = _decode(path.read_bytes())
+    html, archived_from, archived_on = _unarchive(path.read_bytes())
     lds = LD_RE.findall(html)  # keep the structured data, then drop every script, style and inline picture: saved pages
     html = BULK_RE.sub(" ", html)  # carry megabytes of them, and reading past them is most of the time
     html = DATA_URI.sub('""', html)
@@ -204,20 +236,22 @@ def read_page(path: Path) -> dict:
         author = ""
     published = _date(str(first.get("datePublished") or "")) or next(
         (d for d in (_date(meta.get(k)) for k in DATE_KEYS) if d), None)
-    url = p.canonical or meta.get("og:url") or p.saved_from
-    saved = datetime.fromtimestamp(path.stat().st_mtime)
+    url = p.canonical or meta.get("og:url") or p.saved_from or archived_from
+    saved = archived_on or datetime.fromtimestamp(path.stat().st_mtime)
     if meta.get("application", "").lower() == "evernote":  # a note exported from Evernote: its file date is the export day
         title = meta.get("title") or title
         url = meta.get("source-url", "")
         saved = _date(meta.get("created")) or saved
         published = None
     own = meta.get("application", "").lower() == "evernote" and not url  # typed into Evernote, not clipped
-    return {"own": own, "source": "evernote" if meta.get("application", "").lower() == "evernote" else "clippings","title": title[:300], "body": body, "publication": pub[:80], "author": author[:120],
+    return {"own": own, "source": "evernote" if meta.get("application", "").lower() == "evernote" else "clippings","title": title[:300], "body": _trim(body), "publication": pub[:80], "author": author[:120],
             "published": published, "url": url if url.startswith("http") else "",
             "saved": saved}
 
 
 IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+NAV_LINK = re.compile(r"^[-*+]?\s*\[[^\]]{1,40}\]\([^)]*\)$")
+EMPTY_LINK = re.compile(r"\[\s*\]\([^)]*\)")
 SHARE = re.compile(r"^\W*\[?(tweet|share|email|pin|print|facebook|twitter|linkedin|reddit|comments?)\b.*", re.I)
 
 
@@ -230,7 +264,14 @@ def read_markdown_clip(path: Path) -> dict:
     norm = lambda x: re.sub(r"[\W_]+", "", x.lower())  # noqa: E731
     out, heads = [], {norm(title), norm(re.sub(r"\s+[-|–—]\s+[^-|–—]{2,40}$", "", title))}
     for ln in lines:
-        t = ln.strip()
+        t = EMPTY_LINK.sub("", ln).strip()
+        if "|" in t:  # a table row (or a layout table's leftovers): keep what's in the cells
+            t = " ".join(c.strip() for c in re.split(r"(?<!\\)\|", t) if c.strip(" -:=+*_"))
+        t = re.sub(r"[ \t]{2,}", " ", t)
+        if not re.search(r"\w", t) or NAV_LINK.match(t):  # a menu item: "- [Sport](http://...)"
+            if ln.strip():  # a table's border or an empty row: leaves no gap
+                continue
+            t = ""
         bare = re.sub(r"[#*_|\s]+", " ", re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", t)).strip()
         if not t:
             if out and out[-1]:
@@ -242,7 +283,7 @@ def read_markdown_clip(path: Path) -> dict:
     m = re.match(r"(.+?)\s+[-|–—]\s+([^-|–—]{2,40})$", title)
     pub = m.group(2).strip() if m else ""
     body = re.sub(r"\\([-!().#*_\[\]{}+`>|\\])", r"\1", "\n".join(out).strip())  # markdown escapes: Ta\-Nehisi
-    return {"title": (m.group(1) if m else title)[:300], "body": body, "publication": pub[:80],
+    return {"title": (m.group(1) if m else title)[:300], "body": _trim(body), "publication": pub[:80],
             "author": "", "published": None, "url": "",
             "saved": datetime.fromtimestamp(path.stat().st_mtime)}
 
@@ -263,10 +304,14 @@ def _same(title: str, day: str) -> str:
 
 
 def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_run: bool = False,
-                 markdown: bool = False, skip: list[str] | None = None) -> dict:
-    """skip: folder names to leave out (say, a folder of work files)."""
+                 markdown: bool = False, skip: list[str] | None = None, refresh: bool = False) -> dict:
+    """skip: folder names to leave out (say, a folder of work files). refresh: read again the pages
+    already brought in, and put the new copy in place of the old (same entry, so links still hold)."""
     files = [p for p in pages(Path(folder), markdown) if not set(skip or ()) & set(p.relative_to(folder).parts[:-1])]
-    added, skipped, failed, seen = [], 0, [], set()
+    added, skipped, failed, seen, refreshed = [], 0, [], set(), 0
+    known = {r["path"]: r["key"] for r in brain._q(
+        "SELECT json_extract(meta,'$.path') path, json_extract(meta,'$.import_key') key FROM entries "
+        "WHERE json_extract(meta,'$.path') IS NOT NULL")} if refresh else {}
     same = {_same(json.loads(r["meta"] or "{}").get("title", ""), r["created_at"][:10]) for r in brain._q(
         "SELECT meta, created_at FROM entries WHERE kind = 'clipping' OR source = 'evernote'")}
     for path in files:
@@ -277,7 +322,10 @@ def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_
             url = re.sub(r"[?#].*$", "", pg["url"]).rstrip("/")
             key = f"clip:{url}" if url else f"clip:{path.resolve()}"
             twin = _same(pg["title"], pg["saved"].date().isoformat())  # the same article saved twice (HTML and markdown)
-            if key in seen or twin in same:
+            old_key = known.get(str(path.resolve()))
+            if old_key:
+                key = old_key  # keep the entry it already is
+            elif key in seen or twin in same:
                 skipped += 1
                 continue
             seen.add(key)
@@ -292,6 +340,9 @@ def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_
                 added.append({"title": pg["title"], "when": when.date().isoformat(), **meta, "chars": len(pg["body"])})
                 continue
             own = pg.get("own")
+            if old_key:
+                refreshed += brain.refresh_document(pg["title"], pg["body"], when, key=key, meta=meta)
+                continue
             eid = brain.import_document(pg["title"], pg["body"], when, key=key, kind="note" if own else "clipping",
                                         source=pg.get("source") or ("evernote" if path.suffix.lower() == ".md" else "clippings"),
                                         tags=[*([] if own else ["clipping"]), *(tags or [])], meta=meta)
@@ -306,4 +357,4 @@ def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_
             brain._event("import", data={"folder": str(folder), "kind": "clipping", "added": len(added),
                                          "skipped": skipped, "failed": len(failed)})
             brain.db.commit()
-    return {"files": len(files), "added": added, "skipped": skipped, "failed": failed}
+    return {"files": len(files), "added": added, "skipped": skipped, "failed": failed, "refreshed": refreshed}

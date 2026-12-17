@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections import Counter
+from array import array
+from collections import Counter, defaultdict
 
 STOP = set("""
 a about above after again against all am an and any are as at be because been before being below
@@ -39,39 +40,82 @@ def tokens(text: str) -> list[str]:
     return out
 
 
+INDEX_CHARS = 40_000  # what an entry is about shows in its first pages; reading on is most of the indexing time
+TERMS = 150  # each entry keeps its strongest words: plenty to find and match it, a fraction of the memory
+
+
 class Index:
-    def __init__(self, docs: dict[int, str]):
-        self.tf = {i: Counter(tokens(t)) for i, t in docs.items()}
-        df: Counter = Counter()
-        for c in self.tf.values():
-            df.update(c.keys())
-        n = max(len(docs), 1)
-        self.idf = {w: math.log((n + 1) / (d + 1)) + 1 for w, d in df.items()}
-        self.vec = {i: self._weigh(c) for i, c in self.tf.items()}
+    """Each entry as its strongest words, weighted by TF-IDF, plus a list of the entries each word is
+    strong in, so a search only looks at entries that share a word with it. New entries can be added
+    without rebuilding; the word weights drift a little until the next full build.
 
-    def _weigh(self, counts: Counter) -> dict[str, float]:
-        v = {w: (1 + math.log(c)) * self.idf.get(w, 1.0) for w, c in counts.items()}
+    docs: {id: text}, or a function that returns (id, text) pairs afresh each time it's called: the index
+    reads them twice (once to count words, once to weigh them) instead of holding every entry's words."""
+
+    def __init__(self, docs):
+        pairs = (lambda: docs.items()) if isinstance(docs, dict) else docs
+        self.df: Counter = Counter()
+        self.n = 0
+        for _, t in pairs():
+            self.df.update(set(tokens(t[:INDEX_CHARS])))
+            self.n += 1
+        self.built_n = self.n
+        self.idf = {w: self._idf(d) for w, d in self.df.items()}
+        self.vec: dict[int, tuple[tuple[str, ...], array]] = {}
+        self.post: dict[str, tuple[array, array]] = {}
+        for i, t in pairs():
+            self._put(i, Counter(tokens(t[:INDEX_CHARS])))
+
+    def _idf(self, d: int) -> float:
+        return math.log((max(self.n, 1) + 1) / (d + 1)) + 1
+
+    def _weigh(self, counts: Counter, cap: int | None = None) -> dict[str, float]:
+        new = self._idf(0)
+        v = {w: (1 + math.log(c)) * self.idf.get(w, new) for w, c in counts.items()}
         norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
-        return {w: x / norm for w, x in v.items()}
+        top = sorted(v.items(), key=lambda kv: -kv[1])[:cap] if cap and len(v) > cap else v.items()
+        return {w: x / norm for w, x in top}
 
-    @staticmethod
-    def _cos(a: dict[str, float], b: dict[str, float]) -> float:
-        if len(a) > len(b):
-            a, b = b, a
-        return sum(x * b.get(w, 0.0) for w, x in a.items())
+    def _put(self, i: int, counts: Counter) -> None:
+        v = self._weigh(counts, TERMS)
+        self.vec[i] = (tuple(v), array("f", v.values()))
+        for w, x in v.items():
+            ids, ws = self.post.get(w) or self.post.setdefault(w, (array("i"), array("f")))
+            ids.append(i)
+            ws.append(x)
+
+    def add(self, docs: dict[int, str]) -> None:
+        """Entries written since the index was built."""
+        for i, t in docs.items():
+            c = Counter(tokens(t[:INDEX_CHARS]))
+            self.df.update(c.keys())
+            self.n += 1
+            for w in c:
+                if w not in self.idf:
+                    self.idf[w] = self._idf(self.df[w])
+            self._put(i, c)
+
+    def stale(self) -> bool:
+        """Grown enough since the full build that the word weights are worth working out again."""
+        return self.n > self.built_n * 1.2 + 50
+
+    def _top(self, q: dict[str, float], exclude: set[int], k: int) -> list[tuple[int, float]]:
+        acc: dict[int, float] = defaultdict(float)
+        for w, x in q.items():
+            if w in self.post:
+                ids, ws = self.post[w]
+                for i, y in zip(ids, ws):
+                    acc[i] += x * y
+        for i in exclude:
+            acc.pop(i, None)
+        return sorted((s for s in acc.items() if s[1] > 0), key=lambda s: -s[1])[:k]
 
     def similar_to_text(self, text: str, exclude: set[int] | None = None, k: int = 5) -> list[tuple[int, float]]:
-        q = self._weigh(Counter(tokens(text)))
-        exclude = exclude or set()
-        scored = [(i, self._cos(q, v)) for i, v in self.vec.items() if i not in exclude]
-        return sorted((s for s in scored if s[1] > 0), key=lambda s: -s[1])[:k]
+        return self._top(self._weigh(Counter(tokens(text[:INDEX_CHARS]))), exclude or set(), k)
 
     def similar(self, doc_id: int, k: int = 5) -> list[tuple[int, float]]:
-        q = self.vec.get(doc_id)
-        if not q:
-            return []
-        scored = [(i, self._cos(q, v)) for i, v in self.vec.items() if i != doc_id]
-        return sorted((s for s in scored if s[1] > 0), key=lambda s: -s[1])[:k]
+        v = self.vec.get(doc_id)
+        return self._top(dict(zip(*v)), {doc_id}, k) if v else []
 
     def search(self, query: str, k: int = 20) -> list[tuple[int, float]]:
         return self.similar_to_text(query, k=k)

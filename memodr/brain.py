@@ -239,11 +239,33 @@ class Brain:
 
     def index(self) -> Index:
         key = (*self._one("SELECT count(*), max(id) FROM entries"), self.kv_get("documents_changed"))
-        if self._index is None or key != self._index_key:
-            docs = {r["id"]: self._index_text(r) for r in self._q(
-                "SELECT id, text, kind, meta FROM entries WHERE kind != 'capsule'")}
-            self._index, self._index_key = Index(docs), key
+        if self._index is not None and key == self._index_key:
+            return self._index
+        old = self._index_key
+        if self._index is not None and old[1] is not None and key[2] == old[2] and not self._index.stale():
+            # only new entries since last time (nothing deleted or rewritten): add them, don't rebuild
+            new = self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND kind != 'capsule'", (old[1],))
+            if key[0] - old[0] == self._one("SELECT count(*) FROM entries WHERE id > ?", (old[1],))[0]:
+                self._index.add({r["id"]: self._index_text(r) for r in new})
+                self._index_key = key
+                return self._index
+        self._index, self._index_key = Index(lambda: ((r["id"], self._index_text(r)) for r in self.db.execute(
+            "SELECT id, text, kind, meta FROM entries WHERE kind != 'capsule'"))), key
         return self._index
+
+    def warm(self) -> None:
+        """Build the search index (and the word counts behind "What do I have on X?") on a connection of
+        its own, so the app stays usable while a big brain is read, then hand them over."""
+        from . import topics
+        other = Brain(self.path)
+        try:
+            other.index()
+            topics._doc_freq(other)
+            with self.lock:
+                if self._index is None:
+                    self._index, self._index_key, self._topic_df = other._index, other._index_key, other._topic_df
+        finally:
+            other.db.close()
 
     @staticmethod
     def _index_text(r) -> str:

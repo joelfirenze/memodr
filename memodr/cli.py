@@ -112,6 +112,7 @@ def main(argv: list[str] | None = None) -> None:
     cl.add_argument("--markdown", action="store_true", help="also .md files (an Evernote notebook turned into markdown)")
     cl.add_argument("--dry-run", action="store_true", help="list what would come in")
     cl.add_argument("--skip", action="append", default=[], help="leave out folders with this name")
+    cl.add_argument("--refresh", action="store_true", help="read pages already brought in again, keeping their entries")
     bk = sub.add_parser("books", parents=[common], help="bring in a reading app's library export")
     bk.add_argument("export", nargs="+", help="Play Books JSON, Amazon's Kindle data export (.zip or folder), or the Kindle library page text")
     bk.add_argument("--out", default=str(ROOT / "library" / "reading"), help="where the book notes and index go")
@@ -229,11 +230,12 @@ def main(argv: list[str] | None = None) -> None:
         print(style.dim(f"Written {c['written']}:") + "\n\n" + c["text"])
     elif args.cmd == "clippings":
         from .clippings import import_pages
-        res = import_pages(brain, Path(args.folder).expanduser(), tags=args.tag, dry_run=args.dry_run, markdown=args.markdown, skip=args.skip)
+        res = import_pages(brain, Path(args.folder).expanduser(), tags=args.tag, dry_run=args.dry_run, markdown=args.markdown, skip=args.skip, refresh=args.refresh)
         for a in res["added"][:15] if args.dry_run else []:
             print(f"  {a['when']}  {a['title'][:70]}" + (f"  · {a['publication']}" if a.get("publication") else ""))
         print(f"{'Would bring in' if args.dry_run else 'Brought in'} {len(res['added'])} of {res['files']} saved pages"
               + (f", {res['skipped']} already there" if res["skipped"] else "")
+              + (f", {res['refreshed']} read again" if res.get("refreshed") else "")
               + (f", {len(res['failed'])} couldn't be read" if res["failed"] else "") + ".")
         for f in res["failed"][:20]:
             print(style.red("  ✗ " + f))

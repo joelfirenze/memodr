@@ -110,33 +110,42 @@ def _candidates(brain, terms: list[str], now: datetime):
     return [r for r in rows if r["id"] not in sealed], tagged
 
 
-def _word_sets(brain) -> tuple[dict[int, set], Counter, int]:
-    """Each entry's distinct words (for themes), and how many entries hold each word. Cached until entries change."""
+def _words(brain, r) -> set:
+    meta = json.loads(r["meta"] or "{}")
+    words = set(WORDS.findall(_hay(brain, r, _title(brain, r, meta))[:30000].lower()))
+    return {w.strip("'-") for w in words} - STOP - GENERIC
+
+
+def _doc_freq(brain) -> tuple[Counter, int]:
+    """How many entries hold each word. Kept until entries change; new entries are added to it."""
     key = brain._index_key
-    cache = getattr(brain, "_topic_words", None)
+    cache = getattr(brain, "_topic_df", None)
     if cache and cache[0] == key and key is not None:
-        return cache[1], cache[2], cache[3]
-    sets, df = {}, Counter()
-    for r in brain._q("SELECT id, kind, text, meta FROM entries WHERE kind != 'capsule'"):
-        meta = json.loads(r["meta"] or "{}")
-        words = set(WORDS.findall(_hay(brain, r, _title(brain, r, meta))[:30000].lower()))
-        words = {w.strip("'-") for w in words} - STOP - GENERIC
-        sets[r["id"]] = words
-        df.update(words)
-    brain._topic_words = (key, sets, df, len(sets))
-    return sets, df, len(sets)
+        return cache[1], cache[2]
+    sql = "SELECT id, kind, text, meta FROM entries WHERE kind != 'capsule'"
+    old = cache[0] if cache else None
+    if old and key and old[1] is not None and key[2] == old[2] and \
+            key[0] - old[0] == brain._one("SELECT count(*) FROM entries WHERE id > ?", (old[1],))[0]:
+        df, n, rows = cache[1], cache[2], brain._q(sql + " AND id > ?", (old[1],))
+    else:
+        df, n, rows = Counter(), 0, brain._q(sql)
+    for r in rows:
+        df.update(_words(brain, r))
+        n += 1
+    brain._topic_df = (key, df, n)
+    return df, n
 
 
 def _themes(brain, ids: list[int], exclude: list[str], k: int = 8) -> list[dict]:
     """Words that turn up with this topic far more often than in the rest of your brain."""
     brain.index()  # keeps _index_key current
-    sets, df, n_all = _word_sets(brain)
     n = len(ids)
     if n < 6:
         return []
+    df, n_all = _doc_freq(brain)
     local = Counter()
-    for i in ids:
-        local.update(sets.get(i, ()))
+    for r in brain._q(f"SELECT id, kind, text, meta FROM entries WHERE id IN ({','.join(map(str, ids))})"):
+        local.update(_words(brain, r))
     floor = max(3, math.ceil(0.04 * n))
     stems = {x[:4] for t in exclude for x in re.split(r"[\s_|-]+", t.lower().lstrip("#@")) if len(x) >= 4}
     skip = {x for t in exclude for x in re.split(r"[\s_|-]+", t.lower().lstrip("#@"))}
