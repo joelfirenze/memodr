@@ -7,6 +7,7 @@
   memodr done|drop|snooze LOOP_ID     memodr grade PRED_ID yes|no|void     memodr open CAPSULE_ID
   memodr mcp                                            (stdio MCP server for Claude)
   memodr import FOLDER [--source medium] [--tag x]      (markdown files, kept at their original dates)
+  memodr clippings FOLDER [--tag x] [--markdown]       (saved web pages, read where they are)
   memodr books EXPORT.json                              (a reading app's library: books you opened, on the day you last read them)
   memodr reports CATALOGUE.json                         (long-range foresight reports, on the day each was published)
   memodr follow "show name" | FEED_URL [--pick N]      memodr unfollow SHOW_ID     memodr shows
@@ -105,6 +106,12 @@ def main(argv: list[str] | None = None) -> None:
     im.add_argument("--kind", default="article", choices=["article", "chat"],
                     help="article (your writing, the default) or chat (conversations with Claude)")
     im.add_argument("--dry-run", action="store_true", help="list what would be imported")
+    cl = sub.add_parser("clippings", parents=[common], help="bring in saved web pages from any folder, read where they are")
+    cl.add_argument("folder")
+    cl.add_argument("--tag", action="append", default=[], help="add this tag to every page")
+    cl.add_argument("--markdown", action="store_true", help="also .md files (an Evernote notebook turned into markdown)")
+    cl.add_argument("--dry-run", action="store_true", help="list what would come in")
+    cl.add_argument("--skip", action="append", default=[], help="leave out folders with this name")
     bk = sub.add_parser("books", parents=[common], help="bring in a reading app's library export")
     bk.add_argument("export", nargs="+", help="Play Books JSON, Amazon's Kindle data export (.zip or folder), or the Kindle library page text")
     bk.add_argument("--out", default=str(ROOT / "library" / "reading"), help="where the book notes and index go")
@@ -220,6 +227,16 @@ def main(argv: list[str] | None = None) -> None:
     elif args.cmd == "open":
         c = brain.open_capsule(args.id)
         print(style.dim(f"Written {c['written']}:") + "\n\n" + c["text"])
+    elif args.cmd == "clippings":
+        from .clippings import import_pages
+        res = import_pages(brain, Path(args.folder).expanduser(), tags=args.tag, dry_run=args.dry_run, markdown=args.markdown, skip=args.skip)
+        for a in res["added"][:15] if args.dry_run else []:
+            print(f"  {a['when']}  {a['title'][:70]}" + (f"  · {a['publication']}" if a.get("publication") else ""))
+        print(f"{'Would bring in' if args.dry_run else 'Brought in'} {len(res['added'])} of {res['files']} saved pages"
+              + (f", {res['skipped']} already there" if res["skipped"] else "")
+              + (f", {len(res['failed'])} couldn't be read" if res["failed"] else "") + ".")
+        for f in res["failed"][:20]:
+            print(style.red("  ✗ " + f))
     elif args.cmd == "import":
         from .importer import import_folder
         res = import_folder(brain, Path(args.folder), kind=args.kind, source=args.source, extra_tags=args.tag,

@@ -263,7 +263,7 @@ function openSheet({ ref = null, prefill = '', prompt = '' } = {}) {
   const r = ref ? state.seen.get(Number(ref)) : null;
   $('#sheet-title').textContent = prompt ? 'Pull the thread' : ref ? 'Reflect' : 'Capture';
   $('#sheet-ref').innerHTML = prompt ? `<blockquote class="ref-quote"><small>A thread to pull:</small>${esc(prompt)}</blockquote>`
-    : r ? `<blockquote class="ref-quote"><small>${r.kind === 'episode' ? 'You played' : r.kind === 'book' ? 'You were reading' : r.kind === 'chat' ? 'You talked it through with Claude' : 'You wrote'}, ${esc(r.ago)}:</small>${esc(trim(label(r), 220))}</blockquote>` : '';
+    : r ? `<blockquote class="ref-quote"><small>${r.kind === 'episode' ? 'You played' : r.kind === 'book' ? 'You were reading' : r.kind === 'chat' ? 'You talked it through with Claude' : r.kind === 'clipping' ? 'You saved' : 'You wrote'}, ${esc(r.ago)}:</small>${esc(trim(label(r), 220))}</blockquote>` : '';
   mountComposer($('#sheet-composer'), {
     ref: ref ? Number(ref) : null, prefill, autofocus: true, inSheet: true,
     onSaved: (res) => { if (state.view === 'today' && !res.queued) refreshFaces().catch(() => {}); },

@@ -56,7 +56,7 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "topic": {"type": "string"},
          "and": {"type": "array", "items": {"type": "string"}, "description": "Words that must also appear"},
-         "kind": {"type": "string", "enum": ["notes", "article", "book", "report", "episode", "chat"]},
+         "kind": {"type": "string", "enum": ["notes", "article", "clipping", "book", "report", "episode", "chat"]},
          "year": {"type": "string"}},
          "required": ["topic"]}},
     {"name": "look_back",

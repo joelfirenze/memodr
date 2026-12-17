@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS entries(
   last_resurfaced TEXT
 );
 CREATE INDEX IF NOT EXISTS entries_created ON entries(created_at);
+CREATE INDEX IF NOT EXISTS entries_import_key ON entries(json_extract(meta,'$.import_key'));
 CREATE TABLE IF NOT EXISTS tags(entry_id INTEGER, tag TEXT, kind TEXT, PRIMARY KEY(entry_id, tag, kind));
 CREATE INDEX IF NOT EXISTS tags_tag ON tags(tag);
 CREATE TABLE IF NOT EXISTS loops(
@@ -72,7 +73,7 @@ CREATE TABLE IF NOT EXISTS pile(
 """
 
 PRIVATE_TAGS = {"private", "noresurface"}
-DOCUMENT_KINDS = {"article", "book", "episode", "report", "chat"}  # writing, reading, listening, talking with Claude: stored whole, never parsed for loops/predictions
+DOCUMENT_KINDS = {"article", "book", "episode", "report", "chat", "clipping"}  # writing, reading, listening, talking with Claude, saved pages: stored whole, never parsed for loops/predictions
 REPORT_INDEX_CHARS = 40_000  # long reports: search and connections read the opening (summary, first chapters)
 WEEKDAY_QUESTIONS = [
     "What would make this week feel like a win?",
@@ -383,7 +384,7 @@ class Brain:
         title, body = (title or "").strip(), (body or "").strip()
         if not title or not body:
             raise ValueError("a document needs a title and a body")
-        if kind not in DOCUMENT_KINDS:
+        if kind not in DOCUMENT_KINDS | {"note"}:  # "note": an old note brought in from elsewhere, kept as it was
             raise ValueError(f"unknown document kind {kind}")
         with self.lock:
             if self._one("SELECT 1 FROM entries WHERE json_extract(meta,'$.import_key')=?", (key,)):
@@ -568,7 +569,7 @@ class Brain:
         return {"entries": entries, "next_before": entries[-1]["created_at"] if len(entries) == limit else None}
 
     # ── history: every entry, by year, month and day ───────────────────────
-    HISTORY_KINDS = [("notes", "Notes"), ("article", "Articles"), ("book", "Books"), ("report", "Reports"),
+    HISTORY_KINDS = [("notes", "Notes"), ("article", "Articles"), ("clipping", "Clippings"), ("book", "Books"), ("report", "Reports"),
                      ("episode", "Podcasts"), ("chat", "Chats")]
 
     def _kind_where(self, kind: str | None) -> tuple[str, list]:

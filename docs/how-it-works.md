@@ -121,6 +121,7 @@ Every forward-looking item eventually closes, and closing it is a new entry or e
 |---|---|---|
 | Browser and phone | `server.py` + `web/` | A single-page app over a small JSON API (`/api/today`, `/api/capture`, `/api/deck/…`, `/api/pile/…`). It installs as a home-screen app; captures made offline queue on the device and sync with their original time (`sw.js`, `app.js`). |
 | Terminal | `cli.py`, `render.py` | `memodr add`, `today`, `ahead`, `search`, `ask`, `done`, `deck`, `pile`, `listen`, the importers… `today --notify` sends a macOS notification. |
+| Saved web pages | `clippings.py` | Reads saved pages where they sit (`os.walk`, skipping each page's `_files` folder and app bundles). The article comes from the page's JSON-LD `articleBody`, else its longest `<article>`, else the page text with clutter removed; scripts and inline images are cut out first. Headline, publication, author, published date and URL from meta tags, JSON-LD and the browser's `saved from url` comment; Evernote's `created` and `source-url` for Evernote exports. Kind `clipping`, dated the day saved. Duplicates are caught by URL and by title plus day. |
 | Claude | `mcp_server.py` | An MCP server over stdio, so Claude can `remember`, `recall`, `look_back`, see `today_brief`, answer reading cards and work the To read pile in conversation. |
 | Anything that can POST | `/api/capture` | iOS Shortcuts and the Share Sheet, a bookmarklet, scripts. |
 
