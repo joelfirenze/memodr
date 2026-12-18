@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -30,7 +30,10 @@ BLOCKS = {"p", "div", "li", "br", "tr", "blockquote", "section", "article", "h1"
 JUNK = re.compile(r"^(advertisement|supported by|image|credit|share|share this|skip to (main )?content|skip to site index|"
                   r"log in|subscribe|sign up|sections|search|continue reading.*|read more|related|order reprints.*|"
                   r"today.s paper|newsletter|follow us|listen to this article|\d+ min read|credit\b.*|image\s*credit.*|"
-                  r"photo:.*|advertisement - scroll to continue)$", re.I)
+                  r"photo:.*|advertisement - scroll to continue|html content|elements|text size|tweet|rmenu|more|menu|"
+                  r"close|print|email|comments?|\d+ comments?|follow( us)?( on \w+)?:?|share (on|this|via) .*|subscribe (to|for|now)\b.*|"
+                  r"sign in.*|you (might|may) also like.*|recommended( for you)?|most (popular|read|viewed).*|top stories.*|"
+                  r"trending( now)?|related (articles|stories|posts).*|advertisement.*|edited by .*|\d+ of \d+)$", re.I)
 DATE_KEYS = ("article:published_time", "og:article:published_time", "article.published", "datepublished", "pdate",
              "ptime", "pubdate", "publishdate", "publish-date", "date", "dc.date", "dc.date.issued",
              "citation_publication_date", "parsely-pub-date", "sailthru.date", "cxenseparse:recs:publishtime")
@@ -115,6 +118,80 @@ def _clean(parts: list[str]) -> str:
             continue
         out.append(ln)
     return "\n\n".join(out)
+
+
+MD_LINK = re.compile(r"\[([^\]]*)\]\((?:[^()\s]|\([^()]*\))*(?:\s+\"[^\"]*\")?\)")
+EMPH = re.compile(r"(?<!\w)[_*]+(?=\S)|(?<=\S)[_*]+(?!\w)")
+WORD = re.compile(r"[^\W\d_]{2,}")
+PUBLICATIONS = {"nytimes": "The New York Times", "new york times": "The New York Times",
+                "the new york times": "The New York Times", "ft": "Financial Times", "aeon essays": "Aeon",
+                "aeon ideas": "Aeon", "wired": "WIRED", "salon": "Salon", "theguardian": "The Guardian",
+                "guardian": "The Guardian", "ted": "TED", "wsj": "The Wall Street Journal",
+                "the wall street journal": "The Wall Street Journal", "washingtonpost": "The Washington Post",
+                "economist": "The Economist", "bbc": "BBC News", "straitstimes": "The Straits Times"}
+
+
+def _norm(x: str) -> str:
+    return re.sub(r"[\W_]+", "", x.lower())
+
+
+def _publication(pub: str) -> str:
+    """One name per publication: "NYTimes.com" and "The New York Times" are the same paper."""
+    p = re.sub(r"^www\.|\.com$", "", (pub or "").strip(), flags=re.I)
+    return PUBLICATIONS.get(p.lower(), p)
+
+
+def _tidy(body: str, titles: list[str], trim: bool = True) -> str:
+    """The article without what was around it on the page: menus and link lists, share and follow
+    buttons, the headline again. With trim, everything before the first real paragraph and after the
+    last (twelve words or more) goes too: on a saved page that's the site's furniture."""
+    heads = {_norm(t) for t in titles if t}
+    out: list[str] = []
+    for ln in body.split("\n"):
+        t = ln.strip()
+        if t and MD_LINK.search(t):
+            linked = " ".join(m.group(1) for m in MD_LINK.finditer(t))
+            if len(WORD.findall(MD_LINK.sub(" ", t))) < 3 and len(WORD.findall(linked)) < 6:  # a menu or link list
+                continue
+            t = MD_LINK.sub(lambda m: m.group(1), t)
+        t = EMPH.sub("", t).strip()
+        bare = re.sub(r"^[#>*+\-\s]+", "", t).strip()
+        if t and (JUNK.match(bare) or _norm(bare) in heads or not re.search(r"[^\W_]", bare)):
+            continue
+        if t or (out and out[-1]):
+            out.append(t)
+    if trim:  # only where the paragraphs are most of it: a list or a table is all short lines
+        real = [i for i, t in enumerate(out) if len(WORD.findall(t)) >= 12]
+        if real and sum(len(out[i]) for i in real) >= 0.5 * sum(map(len, out)):
+            out = out[real[0]:real[-1] + 1]
+    return "\n".join(out).strip()
+
+
+def _split_pub(title: str) -> tuple[str, str]:
+    """"Why X | Opinion | WIRED" -> ("Why X", "WIRED"): a short name after the last dash or bar is the publication."""
+    m = re.match(r"(.{4,}?)\s+[-|–—]\s+([^-|–—]{2,40})$", title)
+    if not m or len(m.group(2).split()) > 4 or m.group(2).rstrip().endswith((".", "?", "!")):
+        return title, ""
+    rest, pub = m.group(1), m.group(2).strip()
+    m2 = re.match(r"(.{4,}?)\s+[-|–—]\s+(\w+)$", rest)  # a section before it: "| Opinion |"
+    return (m2.group(1) if m2 else rest), pub
+
+
+def _title(title: str, body: str, url: str = "") -> str:
+    """A usable headline: no "Clip:" prefix or address stuck on the end, and not two letters long."""
+    t = re.sub(r"^clip:\s*", "", title.strip(), flags=re.I)
+    t = re.sub(r"\s*[-–—|:]?\s*https?://\S+$", "", t).strip()
+    if len(t) >= 4 and not t.lower().startswith(("http", "www.")):
+        return t
+    head = next((ln.lstrip("# ").strip() for ln in body.split("\n") if ln.startswith("#") and 4 <= len(ln.lstrip("# ")) <= 200), "")
+    if head:
+        return head
+    addr = t if t.lower().startswith(("http", "www.")) else url
+    if addr:
+        last = [x for x in re.sub(r"[?#].*$", "", addr).rstrip("/").split("/") if x][-1]
+        words = re.sub(r"\.\w{2,5}$", "", last).replace("-", " ").replace("_", " ").strip()
+        return words[:1].upper() + words[1:] if len(words) >= 4 else addr
+    return t or title
 
 
 def _ld_items(blobs: list[str]) -> list[dict]:
@@ -244,6 +321,12 @@ def read_page(path: Path) -> dict:
         saved = _date(meta.get("created")) or saved
         published = None
     own = meta.get("application", "").lower() == "evernote" and not url  # typed into Evernote, not clipped
+    if not pub:
+        title, pub = _split_pub(title)
+    title = _title(title, body, url)
+    if not art:
+        body = _tidy(body, [title, page_title, meta.get("title", "")], trim=not own)
+    pub = _publication(pub)
     return {"own": own, "source": "evernote" if meta.get("application", "").lower() == "evernote" else "clippings","title": title[:300], "body": _trim(body), "publication": pub[:80], "author": author[:120],
             "published": published, "url": url if url.startswith("http") else "",
             "saved": saved}
@@ -280,10 +363,12 @@ def read_markdown_clip(path: Path) -> dict:
         if JUNK.match(bare) or SHARE.match(bare) or norm(bare) in heads or (out and out[-1] == t):
             continue
         out.append(t)
-    m = re.match(r"(.+?)\s+[-|–—]\s+([^-|–—]{2,40})$", title)
-    pub = m.group(2).strip() if m else ""
+    full = title
+    title, pub = _split_pub(title)
     body = re.sub(r"\\([-!().#*_\[\]{}+`>|\\])", r"\1", "\n".join(out).strip())  # markdown escapes: Ta\-Nehisi
-    return {"title": (m.group(1) if m else title)[:300], "body": _trim(body), "publication": pub[:80],
+    title = _title(title, body)
+    body = _tidy(body, [title, full])
+    return {"title": title[:300], "body": _trim(body), "publication": _publication(pub)[:80],
             "author": "", "published": None, "url": "",
             "saved": datetime.fromtimestamp(path.stat().st_mtime)}
 
@@ -301,6 +386,37 @@ def pages(folder: Path, markdown: bool = False) -> list[Path]:
 
 def _same(title: str, day: str) -> str:
     return day + re.sub(r"[\W_]+", "", title.lower())[:40]
+
+
+def _twin(same: set, title: str, when: datetime) -> bool:
+    """The same article saved twice (HTML and markdown exports of one note can be days apart)."""
+    return any(_same(title, (when + timedelta(days=d)).date().isoformat()) in same for d in range(-3, 4))
+
+
+def remove_twins(brain: Brain, dry_run: bool = False) -> int:
+    """Notes brought in twice from Evernote (as HTML and as markdown, a few days apart): keep the HTML
+    copy, which has the address, and drop the markdown one, unless you've already done something with it."""
+    groups: dict[str, list] = {}
+    for r in brain._q("SELECT id, created_at, meta FROM entries WHERE source='evernote'"):
+        m = json.loads(r["meta"] or "{}")
+        groups.setdefault(_norm(m.get("title", ""))[:40], []).append(
+            (r["id"], datetime.fromisoformat(r["created_at"][:19]), str(m.get("path", "")).endswith(".md")))
+    touched = {r[0] for r in brain._q("SELECT DISTINCT ref_id FROM events WHERE ref_type='entry'")}
+    drop = []
+    for key, rows in groups.items():
+        html = [w for _, w, md in rows if not md]
+        if not key or not html:
+            continue
+        drop += [i for i, w, md in rows if md and i not in touched and min(abs((w - h).days) for h in html) <= 3]
+    if not dry_run and drop:
+        with brain.lock:
+            for i in drop:
+                brain.db.execute("DELETE FROM tags WHERE entry_id=?", (i,))
+                brain.db.execute("DELETE FROM entries WHERE id=?", (i,))
+            brain.kv_set("documents_changed", (brain.kv_get("documents_changed") or 0) + 1)
+            brain._event("import", data={"kind": "clipping", "removed_twins": len(drop)})
+            brain.db.commit()
+    return len(drop)
 
 
 def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_run: bool = False,
@@ -325,7 +441,7 @@ def import_pages(brain: Brain, folder: Path, tags: list[str] | None = None, dry_
             old_key = known.get(str(path.resolve()))
             if old_key:
                 key = old_key  # keep the entry it already is
-            elif key in seen or twin in same:
+            elif key in seen or _twin(same, pg["title"], pg["saved"]):
                 skipped += 1
                 continue
             seen.add(key)

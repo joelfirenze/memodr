@@ -239,6 +239,11 @@ def main(argv: list[str] | None = None) -> None:
               + (f", {len(res['failed'])} couldn't be read" if res["failed"] else "") + ".")
         for f in res["failed"][:20]:
             print(style.red("  ✗ " + f))
+        if args.refresh:
+            from .clippings import remove_twins
+            n = remove_twins(brain, dry_run=args.dry_run)
+            if n:
+                print(f"{'Would take out' if args.dry_run else 'Took out'} {n} notes that came in twice (HTML and markdown copies).")
     elif args.cmd == "import":
         from .importer import import_folder
         res = import_folder(brain, Path(args.folder), kind=args.kind, source=args.source, extra_tags=args.tag,

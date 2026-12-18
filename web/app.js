@@ -1119,7 +1119,13 @@ function calibrationChart(cal) {
 
 function themesChart(themes) {
   const rows = themes.slice(0, 8);
-  const W = 360, rowH = 28, m = { l: 92, r: 18, t: 30, b: 24 };
+  // the tag names get as much room as the longest needs (about 7 units a letter at 12px), up to 45%
+  // of the width; a name longer than that is shortened, and the tooltip and table give it in full
+  const W = 360, rowH = 28, CH = 7, room = Math.floor(W * 0.45);
+  const longest = Math.max(4, ...rows.map((r) => r.tag.length + 1));
+  const m = { l: Math.min(room, longest * CH + 14), r: 18, t: 30, b: 24 };
+  const fit = Math.floor((m.l - 14) / CH);
+  const name = (t) => ('#' + t).length > fit ? ('#' + t).slice(0, fit - 1) + '…' : '#' + t;
   const H = m.t + rows.length * rowH + m.b, iw = W - m.l - m.r;
   const max = Math.max(1, ...rows.map((r) => Math.max(r.now, r.before)));
   const nice = max <= 5 ? 5 : Math.ceil(max / 5) * 5;
@@ -1129,7 +1135,7 @@ function themesChart(themes) {
   const marks = rows.map((r, i) => {
     const cy = m.t + i * rowH + rowH / 2;
     const tip = `<b>#${esc(r.tag)}</b><br>Previous 30 days: ${r.before}<br>Last 30 days: ${r.now}`;
-    return `<text class="lbl" x="${m.l - 10}" y="${cy + 4}" text-anchor="end">#${esc(r.tag)}</text>
+    return `<text class="lbl" x="${m.l - 10}" y="${cy + 4}" text-anchor="end">${esc(name(r.tag))}</text>
       <line x1="${x(r.before)}" x2="${x(r.now)}" y1="${cy}" y2="${cy}" stroke="var(--line-strong)" stroke-width="2"/>
       <circle cx="${x(r.before)}" cy="${cy}" r="5" fill="var(--back)" stroke="var(--surface)" stroke-width="2"/>
       <circle cx="${x(r.now)}" cy="${cy}" r="5" fill="var(--ahead)" stroke="var(--surface)" stroke-width="2"/>

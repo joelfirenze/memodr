@@ -107,7 +107,7 @@ class ClippingsTest(unittest.TestCase):
         self.assertEqual(rows["The Harbour Grew"]["created_at"][:10], "2020-05-01")  # the day you saved it
         self.assertEqual(rows["The Harbour Grew"]["kind"], "clipping")
         self.assertEqual(rows["Books to read"]["kind"], "note")  # typed into Evernote, not clipped
-        self.assertEqual(rows["Why ports matter - Quora"]["source"], "evernote")
+        self.assertEqual(rows["Why ports matter"]["source"], "evernote")
         tags = {r["tag"] for r in self.brain._q("SELECT tag FROM tags")}
         self.assertTrue({"clipping", "documents"} <= tags)
         again = clippings.import_pages(self.brain, self.dir, markdown=True)
@@ -146,6 +146,35 @@ class ClippingsTest(unittest.TestCase):
         res = clippings.import_pages(self.brain, self.dir, refresh=True)
         self.assertEqual((res["added"], res["refreshed"]), ([], 1))
         self.assertIn("The port grew", self.brain._one("SELECT text FROM entries WHERE id=?", (eid,))[0])
+
+
+    def test_tidy_takes_the_page_away(self):
+        para = "The port authority said the new cranes would double the number of boxes moved each night."
+        body = "\n".join(["HTML Content", "- [News](http://x.com/news)", "Text Size", "Ports at Night | Opinion | WIRED",
+                         para, "[So we used to solve big problems, together.](http://ted.com/t)", "Tweet", para,
+                         "Follow us on Twitter", "1 of 12"])
+        out = clippings._tidy(body, ["Ports at Night | Opinion | WIRED"])
+        self.assertEqual(out, "\n".join([para, "So we used to solve big problems, together.", para]))
+
+    def test_titles_and_publications(self):
+        self.assertEqual(clippings._split_pub("Ports at Night | Opinion | WIRED"), ("Ports at Night", "WIRED"))
+        self.assertEqual(clippings._split_pub("ISA - Books of the Century. Top Ten"), ("ISA - Books of the Century. Top Ten", ""))
+        self.assertEqual(clippings._title("Talk - http://www.ted.com/talks/a_b.html", ""), "Talk")
+        self.assertEqual(clippings._title("Eve", "# Eve: Programming for humans\ntext"), "Eve: Programming for humans")
+        self.assertEqual(clippings._publication("NYTimes.com"), "The New York Times")
+        self.assertEqual(clippings._publication("Aeon Essays"), "Aeon")
+
+    def test_twins_from_two_exports_removed(self):
+        meta = lambda p: {"path": p}  # noqa: E731
+        a = self.brain.import_document("Why ports matter", "x" * 400, datetime(2014, 4, 2), key="a", kind="clipping",
+                                       source="evernote", meta=meta("/n/ports.html"))
+        b = self.brain.import_document("Why ports matter", "x" * 400, datetime(2014, 4, 3), key="b", kind="clipping",
+                                       source="evernote", meta=meta("/n/ports.md"))
+        c = self.brain.import_document("Why ports matter", "x" * 400, datetime(2016, 1, 1), key="c", kind="clipping",
+                                       source="evernote", meta=meta("/n/ports-2.md"))
+        self.assertEqual(clippings.remove_twins(self.brain), 1)
+        left = {r[0] for r in self.brain._q("SELECT id FROM entries")}
+        self.assertEqual(left, {a, c})  # b was a's copy; c, two years on, is a second save
 
 
 if __name__ == "__main__":
