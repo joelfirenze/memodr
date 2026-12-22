@@ -1,8 +1,8 @@
 """Nudges to look ahead: a few prompts a day for writing something Memodr will bring back later.
 
-Each prompt starts a line in the writing box: a prediction, a promise with a date, a letter to future you, or a
+Each prompt starts a line in the Capture sheet: a prediction, a promise with a date, a letter to future you, or a
 decision to review. Each day gets four, one of each kind; the next day keeps two of them and brings two new ones,
-so the set changes without lurching. One more, a letter to yourself in six months, is always there. Everyone sees the same set on the same day, on every device.
+so the set changes without lurching. Four plain ones (ALWAYS) are there every day. Everyone sees the same set on the same day, on every device.
 """
 from __future__ import annotations
 
@@ -12,14 +12,19 @@ MONTHS = ["january", "february", "march", "april", "may", "june", "july", "augus
           "november", "december"]
 
 # There every day, ahead of the ones that change.
-ALWAYS = [("letter", "Write to yourself in six months.", "future me in 6 months: ", "")]
+ALWAYS = [
+    ("letter", "Write to yourself in six months.", "future me in 6 months: ", ""),
+    ("predict", "What do you think will happen?", "predict: ", " 70% by {m6}"),
+    ("todo", "Anything you promised someone?", "todo: ", " by friday"),
+    ("note", "What happened today that you want to remember?", "", ""),
+]
 
 # In a fixed order of kinds (prediction, promise, letter, decision), so any four in a row has one of each.
 # {m1}, {m3}, {m6}: the month one, three or six months from now. `before` goes in the box before the cursor,
 # `after` after it.
 PROMPTS = [
-    ("predict", "What do you think will happen in the next three months? How sure are you?", "predict: ", " 70% by {m3}"),
-    ("todo", "Anything you promised someone?", "todo: ", " by friday"),
+    ("predict", "What do you expect to be different in three months? How sure are you?", "predict: ", " 70% by {m3}"),
+    ("todo", "Did you say you'd send, lend or look up something for someone?", "todo: ", " by friday"),
     ("letter", "What would you like to ask yourself a year from now?", "future me in 1 year: ", ""),
     ("decide", "A decision you made lately. Note it, and see in 90 days whether it was right.", "decided: ", ""),
 

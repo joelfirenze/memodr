@@ -184,17 +184,10 @@ const SYNTAX = [
   { label: '#tag', insert: '#', title: 'Topic' },
   { label: '@person', insert: '@', title: 'Someone in your life' },
 ];
-const PLACEHOLDERS = [
-  "What's on your mind?",
-  'What happened today that you want to remember?',
-  'Anything you promised someone?',
-  "What do you think will happen? (predict: … 70% by june)",
-];
-
-function mountComposer(el, { ref = null, prefill = '', autofocus = false, inSheet = false, onSaved } = {}) {
+function mountComposer(el, { ref = null, prefill = '', autofocus = false, cursor = null, inSheet = false, onSaved } = {}) {
   el.innerHTML = `
     <form class="composer">
-      <textarea rows="2" aria-label="Capture a thought" placeholder="${esc(ref ? 'What do you think about this now?' : PLACEHOLDERS[Math.floor(Math.random() * PLACEHOLDERS.length)])}"></textarea>
+      <textarea rows="2" aria-label="Capture a thought" placeholder="${esc(ref ? 'What do you think about this now?' : "What's on your mind?")}"></textarea>
       <div class="composer-row">
         <div class="chips">${ref ? '' : SYNTAX.map((s) => `<button type="button" class="chip" data-insert="${esc(s.insert)}" title="${esc(s.title)}">${esc(s.label)}</button>`).join('')}</div>
         <span class="hint">⌘↵</span>
@@ -239,7 +232,7 @@ function mountComposer(el, { ref = null, prefill = '', autofocus = false, inShee
     } finally { btn.disabled = false; }
   });
   grow();
-  if (autofocus) setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 60);
+  if (autofocus) setTimeout(() => { ta.focus(); const at = cursor ?? ta.value.length; ta.setSelectionRange(at, at); }, 60);
 }
 
 function noticedHTML(res, inSheet) {
@@ -255,20 +248,28 @@ function noticedHTML(res, inSheet) {
 }
 
 // ── overlays: sheet, drawer, pairing ───────────────────────────────────────
-function openSheet({ ref = null, prefill = '', prompt = '' } = {}) {
+function openSheet({ ref = null, prefill = '', prompt = '', about = '', cursor = null } = {}) {
   closeOverlays();
+  const plain = !ref && !prefill && !prompt && !about;
+  if (plain) prefill = state.draft || '';  // what you'd begun when you last closed it
+  state.sheetStart = { keep: !ref && !prompt, plain, text: prefill };
   $('#scrim').hidden = false;
   $('#sheet').hidden = false;
   const r = ref ? state.seen.get(Number(ref)) : null;
   $('#sheet-title').textContent = prompt ? 'Pull the thread' : ref ? 'Reflect' : 'Capture';
-  $('#sheet-ref').innerHTML = prompt ? `<blockquote class="ref-quote"><small>A thread to pull:</small>${esc(prompt)}</blockquote>`
+  $('#sheet-ref').innerHTML = about ? `<p class="sheet-about">${esc(about)}</p>` : prompt ? `<blockquote class="ref-quote"><small>A thread to pull:</small>${esc(prompt)}</blockquote>`
     : r ? `<blockquote class="ref-quote"><small>${r.kind === 'episode' ? 'You played' : r.kind === 'book' ? 'You were reading' : r.kind === 'chat' ? 'You talked it through with Claude' : r.kind === 'clipping' ? 'You saved' : 'You wrote'}, ${esc(r.ago)}:</small>${esc(trim(label(r), 220))}</blockquote>` : '';
   mountComposer($('#sheet-composer'), {
-    ref: ref ? Number(ref) : null, prefill, autofocus: true, inSheet: true,
+    ref: ref ? Number(ref) : null, prefill, cursor, autofocus: true, inSheet: true,
     onSaved: (res) => { if (state.view === 'today' && !res.queued) refreshFaces().catch(() => {}); },
   });
 }
 function closeOverlays() {
+  const began = !$('#sheet').hidden && state.sheetStart?.keep ? $('#sheet textarea')?.value.trim() : null;
+  if (began != null) {  // closed with something half written: Capture brings it back
+    if (state.sheetStart.plain) state.draft = began;
+    else if (began && began !== state.sheetStart.text.trim()) state.draft = [state.draft, began].filter(Boolean).join('\n\n');
+  }
   $('#scrim').hidden = true;
   $('#sheet').hidden = true;
   $('#drawer').hidden = true;
@@ -384,7 +385,6 @@ async function viewToday() {
       <div class="meta">${ahead} thing${ahead === 1 ? '' : 's'} ahead<span class="dot">·</span>${behind} from the past<span class="dot">·</span>active ${td.stats.active_days_14} of the last 14 days</div>
     </div></div>
     <div id="start"></div>
-    <div id="today-composer"></div>
     <div id="inbox"></div>
     <div id="prompts"></div>
     <div id="deck"></div>
@@ -392,7 +392,6 @@ async function viewToday() {
     <div id="listen"></div>
     <div id="faces"></div>
     <p class="the-end">That's everything for today.</p>`;
-  mountComposer($('#today-composer'), { onSaved: (res) => { if (!res.queued) refreshFaces().catch(() => {}); } });
   renderFaces(td);
   renderListen(td.listen);
   renderPrompts(td);
@@ -427,7 +426,7 @@ function renderFaces(td) {
 }
 // Something to write about: the day's question, nudges to look ahead and threads to pull, side by side.
 // Swipe, scroll or use the arrows; it never moves by itself.
-const NUDGE_KIND = { predict: 'A prediction', todo: 'A promise', letter: 'A letter to future you', decide: 'A decision' };
+const NUDGE_KIND = { predict: 'A prediction', todo: 'A promise', letter: 'A letter to future you', decide: 'A decision', note: 'A note' };
 function promptSlides(td) {
   const nudges = (td.prompts || []).map(nudgeHTML), threads = (td.threads || []).map(threadHTML);
   const mixed = [];
@@ -435,7 +434,7 @@ function promptSlides(td) {
   return [questionHTML(td.question), ...mixed];
 }
 function nudgeHTML(p, i) {
-  return `<section class="prompt nudge"><div class="eyebrow">Look ahead<span class="dot">·</span>${esc(NUDGE_KIND[p.kind] || '')}</div>
+  return `<section class="prompt nudge"><div class="eyebrow">${p.kind === 'note' ? 'Look back' : 'Look ahead'}<span class="dot">·</span>${esc(NUDGE_KIND[p.kind] || '')}</div>
     <p class="q">${esc(p.text)}</p>
     <div class="actions"><button class="btn small" data-act="nudge-write" data-i="${i}">Write it</button></div></section>`;
 }
@@ -488,20 +487,8 @@ function stepPrompt(step) {  // past the last one is the first again
   track.slideTo(to, calm);
 }
 function writeNudge(i) {
-  const p = state.today.prompts[i], text = p.before + p.after;
-  let ta = $('#today-composer textarea');
-  if (!ta) return;
-  if (ta.value.trim() && ta.value !== state.starter) {  // something half written: leave it be, and write this one in the sheet
-    openSheet({ prefill: text });
-    ta = $('#sheet textarea');
-    setTimeout(() => ta.setSelectionRange(p.before.length, p.before.length), 80);
-    return;
-  }
-  ta.value = state.starter = text;
-  ta.dispatchEvent(new Event('input'));
-  ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  ta.focus({ preventScroll: true });
-  ta.setSelectionRange(p.before.length, p.before.length);
+  const p = state.today.prompts[i];
+  openSheet({ prefill: p.before + p.after, about: p.text, cursor: p.before.length });
 }
 // Did you listen? New episodes of the shows you follow, asked about until you answer
 function epRow(e) {
@@ -723,7 +710,7 @@ function renderStart(w) {
   el.innerHTML = `<section class="listen start" aria-labelledby="start-h">
     <div class="listen-head"><span class="glyph" aria-hidden="true">✦</span><h2 id="start-h">Welcome to Memodr</h2></div>
     <ol class="start-steps">
-      <li><b>Write anything in the box below</b> and press Save. Memodr keeps it, and brings it back when it matters:
+      <li><b>Press Capture</b> (the <b>+</b> on a phone), write anything, and press Save. Memodr keeps it, and brings it back when it matters:
         a year from now, or on the day you said. Try <code>todo: call Sam by friday</code> or <code>future me in 6 months: how's the new job?</code></li>
       <li><b>Bring in what you've already written.</b> Put text, markdown${w.pdf_ok ? ' or PDF' : ''} files in your Inbox folder, then come back here and press <i>Bring them in</i>.
         Each one lands on the date it was written.
