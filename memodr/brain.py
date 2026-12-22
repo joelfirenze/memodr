@@ -206,11 +206,59 @@ def _overlap(a: str, b: str) -> float:
     return len(ta & tb) / min(len(ta), len(tb))
 
 
+class _Rows:
+    """A finished SELECT: rows already read, handed out the way a cursor would."""
+
+    def __init__(self, rows: list):
+        self._it = iter(rows)
+
+    def __iter__(self):
+        return self._it
+
+    def fetchone(self):
+        return next(self._it, None)
+
+    def fetchall(self) -> list:
+        return list(self._it)
+
+
+class _Connection(sqlite3.Connection):
+    """One connection shared by every request. Python keeps one prepared statement per SQL text, so two
+    threads asking the same question at once would trip over each other ("bad parameter or other API
+    misuse") or get each other's answers. Each statement runs, and is read to the end, one at a time.
+    This gate is only ever held for one statement; Brain.lock is what keeps a whole change together."""
+
+    def __init__(self, *args, **kwargs):
+        self._gate = threading.RLock()
+        super().__init__(*args, **kwargs)
+
+    def execute(self, sql, args=()):
+        with self._gate:
+            cur = super().execute(sql, args)
+            return cur if cur.description is None else _Rows(cur.fetchall())
+
+    def executemany(self, sql, rows):
+        with self._gate:
+            return super().executemany(sql, rows)
+
+    def executescript(self, sql):
+        with self._gate:
+            return super().executescript(sql)
+
+    def commit(self):
+        with self._gate:
+            super().commit()
+
+    def rollback(self):
+        with self._gate:
+            super().rollback()
+
+
 class Brain:
     def __init__(self, path: str | Path, llm=None):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
+        self.db = sqlite3.connect(self.path, check_same_thread=False, timeout=10, factory=_Connection)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
         self.lock = threading.RLock()
@@ -249,9 +297,17 @@ class Brain:
                 self._index.add({r["id"]: self._index_text(r) for r in new})
                 self._index_key = key
                 return self._index
-        self._index, self._index_key = Index(lambda: ((r["id"], self._index_text(r)) for r in self.db.execute(
-            "SELECT id, text, kind, meta FROM entries WHERE kind != 'capsule'"))), key
+        self._index, self._index_key = Index(self._index_docs), key
         return self._index
+
+    def _index_docs(self):
+        """(id, what it's about) for every entry, a few hundred at a time: a big brain is never all in memory."""
+        last = 0
+        while rows := self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND kind != 'capsule' "
+                              "ORDER BY id LIMIT 500", (last,)):
+            for r in rows:
+                yield r["id"], self._index_text(r)
+            last = rows[-1]["id"]
 
     def warm(self) -> None:
         """Build the search index (and the word counts behind "What do I have on X?") on a connection of
