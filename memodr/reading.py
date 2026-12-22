@@ -297,8 +297,8 @@ def reveal(brain, eid: int, now: datetime) -> dict:
                     "AND CAST(substr(created_at,1,4) AS INT) BETWEEN ? AND ?", (eid, lo, hi))
     if not near:
         return out
-    idx = brain._index or brain.index()  # as it stands: rebuilding for one new title isn't worth the wait
-    scores = dict(idx.similar_to_text(f"{_title(e)} {meta.get('author') or ''}", exclude={eid}, k=80))
+    idx = brain.index(wait=False)  # still being built? Then any neighbour from that time will do
+    scores = dict(idx.similar_to_text(f"{_title(e)} {meta.get('author') or ''}", exclude={eid}, k=80)) if idx else {}
     best = max(near, key=lambda r: (scores.get(r["id"], 0), r["kind"] == "article", r["id"] % 97))
     kind = best["kind"]
     t = _title(best)
@@ -746,7 +746,9 @@ def _years(a: str, b: str) -> int:
 
 
 def _bridges(brain, pool, now) -> list[dict]:
-    idx, out = brain.index(), []
+    idx, out = brain.index(wait=False), []
+    if idx is None:
+        return []
     for e in pool[:12]:
         best = None
         for i, sc in idx.similar(e["id"], k=40):
@@ -877,7 +879,10 @@ def _forces(brain, pool, now) -> list[dict]:
 
 def _neighbours(brain, pool, now) -> list[dict]:
     """A book that's been waiting, close to what you've been reading, writing and hearing."""
-    idf = brain.index().idf
+    idx = brain.index(wait=False)
+    if idx is None:
+        return []
+    idf = idx.idf
     hot = Counter()
     for e in pool:
         hot.update(set(tokens(e["text"][:6000])))
@@ -922,6 +927,7 @@ def threads(brain, now: datetime | None = None, n: int = 6) -> list[dict]:
             for pile in piles:
                 if pile and len(out) < n:
                     out.append(pile.pop())
-        brain.kv_set(key, out)
-        brain.db.commit()
+        if brain.index(wait=False) is not None:  # still being built: these will do for now, the day's set comes after
+            brain.kv_set(key, out)
+            brain.db.commit()
     return out

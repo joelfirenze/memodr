@@ -95,6 +95,40 @@ class Index:
                     self.idf[w] = self._idf(self.df[w])
             self._put(i, c)
 
+    def remove(self, ids) -> None:
+        """Entries deleted, or rewritten (add them again after). Lists are replaced, not shortened, so a search
+        going on in another thread still sees a whole one."""
+        gone = {i for i in ids if i in self.vec}
+        for w in {w for i in gone for w in self.vec[i][0]}:
+            old_ids, old_ws = self.post[w]
+            keep = [n for n, i in enumerate(old_ids) if i not in gone]
+            self.df[w] = max(1, self.df[w] - (len(old_ids) - len(keep)))
+            self.post[w] = (array("i", [old_ids[n] for n in keep]), array("f", [old_ws[n] for n in keep]))
+        for i in gone:
+            del self.vec[i]
+        self.n -= len(gone)
+
+    @classmethod
+    def restore(cls, words: list[str], counts, ids, sizes, terms, weights, n: int, built_n: int) -> "Index":
+        """An index put back together from what cache.save_index wrote."""
+        self = cls({})
+        self.df, self.n, self.built_n = Counter(dict(zip(words, counts))), n, built_n
+        self.idf = {w: self._idf(d) for w, d in self.df.items()}
+        post, at = {}, 0
+        for i, size in zip(ids, sizes):
+            ts, ws = terms[at:at + size], weights[at:at + size]
+            at += size
+            self.vec[i] = (tuple([words[t] for t in ts]), ws)
+            for t, x in zip(ts, ws):
+                if t in post:
+                    a, b = post[t]
+                else:
+                    a, b = post[t] = (array("i"), array("f"))
+                a.append(i)
+                b.append(x)
+        self.post = {words[t]: p for t, p in post.items()}
+        return self
+
     def stale(self) -> bool:
         """Grown enough since the full build that the word weights are worth working out again."""
         return self.n > self.built_n * 1.2 + 50

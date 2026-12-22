@@ -413,7 +413,6 @@ def remove_twins(brain: Brain, dry_run: bool = False) -> int:
             for i in drop:
                 brain.db.execute("DELETE FROM tags WHERE entry_id=?", (i,))
                 brain.db.execute("DELETE FROM entries WHERE id=?", (i,))
-            brain.kv_set("documents_changed", (brain.kv_get("documents_changed") or 0) + 1)
             brain._event("import", data={"kind": "clipping", "removed_twins": len(drop)})
             brain.db.commit()
     return len(drop)

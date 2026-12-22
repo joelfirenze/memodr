@@ -125,6 +125,7 @@ bin/memodr           entry point (python3 -m memodr)
 memodr/parse.py      rules: text → tags, people, loops, predictions, letters, decisions
 memodr/brain.py      SQLite store + time engine (today, horizon, echoes, resurfacing, insights)
 memodr/textsim.py    TF-IDF similarity for connections and search (swap for embeddings later)
+memodr/cache.py      what has been worked out already: answers in memory, the search index in data/cache.nosync
 memodr/llm.py        the optional AI layer: Claude, OpenAI-compatible services, Ollama, LM Studio
 memodr/server.py     HTTP API + static web app, pairing key for other devices
 memodr/mcp_server.py MCP server over stdio

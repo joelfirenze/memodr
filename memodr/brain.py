@@ -10,12 +10,13 @@ import json
 import random
 import re
 import sqlite3
+import sys
 import threading
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import topics
+from . import cache, topics
 from .parse import _add_months, dfmt, parse
 from .textsim import Index, tokens
 
@@ -35,6 +36,13 @@ CREATE TABLE IF NOT EXISTS entries(
 );
 CREATE INDEX IF NOT EXISTS entries_created ON entries(created_at);
 CREATE INDEX IF NOT EXISTS entries_import_key ON entries(json_extract(meta,'$.import_key'));
+CREATE INDEX IF NOT EXISTS entries_kind ON entries(kind, created_at);
+CREATE TABLE IF NOT EXISTS rewritten(seq INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS entry_rewritten AFTER UPDATE OF text, kind, meta ON entries
+  WHEN OLD.text IS NOT NEW.text OR OLD.kind IS NOT NEW.kind OR OLD.meta IS NOT NEW.meta
+  BEGIN INSERT INTO rewritten(entry_id) VALUES(NEW.id); END;
+CREATE TRIGGER IF NOT EXISTS entry_deleted AFTER DELETE ON entries
+  BEGIN INSERT INTO rewritten(entry_id) VALUES(OLD.id); END;
 CREATE TABLE IF NOT EXISTS tags(entry_id INTEGER, tag TEXT, kind TEXT, PRIMARY KEY(entry_id, tag, kind));
 CREATE INDEX IF NOT EXISTS tags_tag ON tags(tag);
 CREATE TABLE IF NOT EXISTS loops(
@@ -222,6 +230,10 @@ class _Rows:
         return list(self._it)
 
 
+_WRITES = re.compile(r"\s*(?:(?:INSERT|REPLACE)(?:\s+OR\s+\w+)?\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+(\w+)", re.I)
+_READS = re.compile(r"\s*(?:SELECT|PRAGMA|EXPLAIN|BEGIN|COMMIT)\b", re.I)
+
+
 class _Connection(sqlite3.Connection):
     """One connection shared by every request. Python keeps one prepared statement per SQL text, so two
     threads asking the same question at once would trip over each other ("bad parameter or other API
@@ -230,19 +242,36 @@ class _Connection(sqlite3.Connection):
 
     def __init__(self, *args, **kwargs):
         self._gate = threading.RLock()
+        self._writes: Counter = Counter()  # changes made here, by table ("*": could be any)
         super().__init__(*args, **kwargs)
+
+    def _note(self, sql: str) -> None:
+        if m := _WRITES.match(sql):
+            self._writes[m[1].lower()] += 1
+        elif not _READS.match(sql):
+            self._writes["*"] += 1
+
+    def version(self, tables) -> tuple:
+        """Changes whenever one of these tables might have: by this Memodr, or (any table) by another program,
+        such as the command line or an AI assistant using the same brain."""
+        with self._gate:
+            return (super().execute("PRAGMA data_version").fetchone()[0], self._writes["*"],
+                    *(self._writes[t] for t in tables))
 
     def execute(self, sql, args=()):
         with self._gate:
+            self._note(sql)
             cur = super().execute(sql, args)
             return cur if cur.description is None else _Rows(cur.fetchall())
 
     def executemany(self, sql, rows):
         with self._gate:
+            self._note(sql)
             return super().executemany(sql, rows)
 
     def executescript(self, sql):
         with self._gate:
+            self._writes["*"] += 1
             return super().executescript(sql)
 
     def commit(self):
@@ -251,7 +280,12 @@ class _Connection(sqlite3.Connection):
 
     def rollback(self):
         with self._gate:
+            self._writes["*"] += 1
             super().rollback()
+
+    def close(self):
+        with self._gate:  # closing under a statement another thread is running would crash Python itself
+            super().close()
 
 
 class Brain:
@@ -263,8 +297,14 @@ class Brain:
         self.db.executescript(SCHEMA)
         self.lock = threading.RLock()
         self.llm = llm
+        self._memo = cache.Memo()
         self._index: Index | None = None
-        self._index_key = None
+        self._index_key: tuple | None = None  # (newest entry, newest rewrite) the index has seen
+        self._index_lock = threading.RLock()  # never take self.lock while holding this one
+        self._topic_df: tuple | None = None  # topics._doc_freq
+        self._unsaved = 0  # entries the index has taken in since it was last on disk
+        self.serving = False  # set by the server: long work on the index goes in the background
+        self._rebuilding = False
 
     # ── helpers ────────────────────────────────────────────────────────────
     def _q(self, sql: str, args=()) -> list[sqlite3.Row]:
@@ -285,43 +325,163 @@ class Brain:
         self.db.execute("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                         (key, json.dumps(value)))
 
-    def index(self) -> Index:
-        key = (*self._one("SELECT count(*), max(id) FROM entries"), self.kv_get("documents_changed"))
-        if self._index is not None and key == self._index_key:
-            return self._index
-        old = self._index_key
-        if self._index is not None and old[1] is not None and key[2] == old[2] and not self._index.stale():
-            # only new entries since last time (nothing deleted or rewritten): add them, don't rebuild
-            new = self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND kind != 'capsule'", (old[1],))
-            if key[0] - old[0] == self._one("SELECT count(*) FROM entries WHERE id > ?", (old[1],))[0]:
-                self._index.add({r["id"]: self._index_text(r) for r in new})
-                self._index_key = key
-                return self._index
-        self._index, self._index_key = Index(self._index_docs), key
-        return self._index
+    def remember(self, name: str, key, tables: tuple, make):
+        """make(), or its last answer if none of these tables has changed since. Give `key` everything else the
+        answer depends on (what was asked, the day)."""
+        return self._memo.get((name, key), self.db.version(tables), make)
 
-    def _index_docs(self):
+    def per_entry(self, name: str, key, where: str, args: tuple, fn, limit: int | None = None) -> dict:
+        """{id: fn(row)} for the entries that match `where` (fn's None: leave it out), the oldest `limit` of them.
+        Reading every entry takes seconds in a big brain, so it's done once: after that only entries that are new
+        or rewritten are looked at. It goes a stretch at a time, letting other requests in between, so don't
+        hold self.lock around it. fn may use nothing but the row."""
+        now = self._entries_key()
+        kept, found, start = self._memo.peek((name, key)), {}, 0
+        redo = self._rewritten_since(kept[0], now) if kept else None
+        if redo is not None and len(redo) <= 500 and not (limit and len(kept[1]) >= limit and redo & kept[1].keys()):
+            found, start = {i: v for i, v in kept[1].items() if i not in redo}, kept[0][0]
+        else:
+            redo = set()
+
+        def take(span: str, more: tuple) -> None:
+            for r in self._q(f"SELECT * FROM entries WHERE {span} AND kind != 'capsule' AND ({where}) ORDER BY id", (*more, *args)):
+                if (v := fn(r)) is not None:
+                    found[r["id"]] = v
+        if again := [i for i in redo if i <= start]:
+            take(f"id IN ({','.join(map(str, again))})", ())
+        while start < now[0] and not (limit and len(found) >= limit):
+            end = min(start + 250, now[0])
+            take("id > ? AND id <= ?", (start, end))
+            start = end
+        found = dict(sorted(found.items())[:limit])
+        self._memo.put((name, key), now, found)
+        return found
+
+    def _rewritten_since(self, old: tuple, now: tuple) -> set[int] | None:
+        """Entries edited or deleted between two _entries_key()s; None if `old` isn't from this brain's past."""
+        if now[1] < old[1]:
+            return None
+        return {r[0] for r in self._q("SELECT entry_id FROM rewritten WHERE seq > ? AND seq <= ?", (old[1], now[1]))} \
+            if now[1] > old[1] else set()
+
+    def index(self, wait: bool = True) -> Index | None:
+        """The search index, up to date. New, edited and deleted entries are worked into it; only the first time
+        ever (or after most of the brain changed) is it built from scratch. With wait=False: as it stands, or
+        None if it's still being built, for when the index is a nice extra."""
+        if not wait and self.serving and self._index is None:
+            return None
+        if not self._index_lock.acquire(blocking=wait):
+            return self._index
+        try:
+            if self._index is None and (saved := cache.load_index(self)):
+                self._index, self._index_key, self._topic_df = saved
+            key = self._entries_key()
+            fits = self._index is not None and self._catch_up(key)
+            if not fits and self._index is not None and self.serving and self._index.n >= cache.WORTH_SAVING:
+                self._rebuild_soon()
+            elif not fits:
+                self._index, self._index_key, self._topic_df = Index(lambda: self._index_docs(key[0])), key, None
+                self._save_index()
+            elif self._index.stale():
+                if not self.serving:
+                    self._index = None
+                    cache.index_path(self).unlink(missing_ok=True)
+                    return self.index()
+                self._rebuild_soon()
+            return self._index
+        finally:
+            self._index_lock.release()
+
+    def _entries_key(self) -> tuple:
+        return (self._one("SELECT max(id) FROM entries")[0] or 0, self._one("SELECT max(seq) FROM rewritten")[0] or 0)
+
+    def _catch_up(self, key: tuple) -> bool:
+        """Work what's changed into the index. False if that's so much that building it again is quicker, or if
+        this isn't the brain it was made from."""
+        old = self._index_key
+        if key == old:
+            return True
+        redo = self._rewritten_since(old, key)
+        if redo is None:
+            return False
+        redo = {i for i in redo if i <= old[0]}  # newer ones are read below anyway
+        if len(redo) * 8 > self._index.n:
+            return False
+        rows = self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND id <= ? AND kind != 'capsule'", (old[0], key[0]))
+        ids = list(redo)
+        for a in range(0, len(ids), 500):
+            some = ids[a:a + 500]
+            rows += self._q(f"SELECT id, text, kind, meta FROM entries WHERE id IN ({','.join('?' * len(some))}) "
+                            "AND kind != 'capsule'", some)
+        if redo:
+            self._index.remove(redo)
+        self._index.add({r["id"]: self._index_text(r) for r in rows})
+        self._index_key = (max(old[0], key[0]), key[1])
+        self._unsaved += len(redo) + len(rows)
+        if self._unsaved >= 200:
+            self._save_index()
+        return True
+
+    def _save_index(self) -> None:
+        self._unsaved = 0
+        if self._index.n < cache.WORTH_SAVING:
+            return
+        try:
+            cache.save_index(self, self._index, self._index_key, self._topic_df)
+        except OSError as e:  # a full disk shouldn't stop a search
+            sys.stderr.write(f"  search index not saved: {e}\n")
+
+    def _index_docs(self, upto: int):
         """(id, what it's about) for every entry, a few hundred at a time: a big brain is never all in memory."""
         last = 0
-        while rows := self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND kind != 'capsule' "
-                              "ORDER BY id LIMIT 500", (last,)):
+        while rows := self._q("SELECT id, text, kind, meta FROM entries WHERE id > ? AND id <= ? AND kind != 'capsule' "
+                              "ORDER BY id LIMIT 500", (last, upto)):
             for r in rows:
                 yield r["id"], self._index_text(r)
             last = rows[-1]["id"]
 
-    def warm(self) -> None:
-        """Build the search index (and the word counts behind "What do I have on X?") on a connection of
-        its own, so the app stays usable while a big brain is read, then hand them over."""
-        from . import topics
+    def _build_apart(self) -> tuple:
+        """A new index and word counts, read over a connection of their own so the app stays quick meanwhile."""
         other = Brain(self.path)
         try:
-            other.index()
+            key = other._entries_key()
+            other._index, other._index_key = Index(lambda: other._index_docs(key[0])), key
             topics._doc_freq(other)
-            with self.lock:
-                if self._index is None:
-                    self._index, self._index_key, self._topic_df = other._index, other._index_key, other._topic_df
+            return other._index, key, other._topic_df
         finally:
             other.db.close()
+
+    def warm(self) -> None:
+        """For the server, as it starts: have the index ready, from disk if it's there. Searches wait for it;
+        everything else carries on."""
+        self.serving = True
+        with self._index_lock:
+            if self._index is None:
+                saved = cache.load_index(self)
+                self._index, self._index_key, self._topic_df = saved or self._build_apart()
+                if not saved:
+                    self._save_index()
+            self.index()
+            if self._topic_df is None:
+                topics._doc_freq(self)
+                self._save_index()
+
+    def _rebuild_soon(self) -> None:
+        """The index has grown a lot since it was built: weigh its words again in the background, and use it as it
+        is until then."""
+        if self._rebuilding:
+            return
+        self._rebuilding = True
+
+        def run():
+            try:
+                made = self._build_apart()
+                with self._index_lock:
+                    self._index, self._index_key, self._topic_df = made
+                    self._save_index()
+            finally:
+                self._rebuilding = False
+        threading.Thread(target=run, daemon=True).start()
 
     @staticmethod
     def _index_text(r) -> str:
@@ -490,7 +650,6 @@ class Brain:
                 return False
             self.db.execute("UPDATE entries SET created_at=?, text=?, meta=? WHERE id=?", (*new, old["id"]))
             self._tag(old["id"], tags)
-            self.kv_set("documents_changed", (self.kv_get("documents_changed") or 0) + 1)  # every process's index rebuilds
             return True
 
     def amend_document(self, eid: int, append: str | None = None, meta: dict | None = None) -> None:
@@ -502,7 +661,6 @@ class Brain:
             text = r["text"] + (f"\n\n{append.strip()}" if append and append.strip() else "")
             m = dict(json.loads(r["meta"] or "{}"), **(meta or {}))
             self.db.execute("UPDATE entries SET text=?, meta=? WHERE id=?", (text, json.dumps(m, ensure_ascii=False), eid))
-            self.kv_set("documents_changed", (self.kv_get("documents_changed") or 0) + 1)
 
     def _tag(self, eid: int, tags: list[str] | None) -> None:
         for t in tags or []:
@@ -596,8 +754,8 @@ class Brain:
     def connections(self, eid: int, k: int = 3, now: datetime | None = None) -> list[dict]:
         """Related entries across time: text similarity plus shared tags and people."""
         now = now or datetime.now()
+        idx = self.index(wait=False)
         with self.lock:
-            idx = self.index()
             mine = {(r["tag"], r["kind"]) for r in self._q("SELECT tag, kind FROM tags WHERE entry_id=?", (eid,))}
             mine = {m for m in mine if m[0] not in {"keep", "star"} | PRIVATE_TAGS}
             # a tag on a big share of everything (#books, #open-source-futures) says little about relatedness
@@ -605,7 +763,7 @@ class Brain:
             common = {r["tag"] for r in self._q("SELECT tag, count(*) n FROM tags GROUP BY tag HAVING n > ?",
                                                 (max(20, total // 10),))}
             mine = {m for m in mine if m[0] not in common}
-            scores = dict(idx.similar(eid, k=25))
+            scores = dict(idx.similar(eid, k=25)) if idx else {}
             if mine:
                 where = " OR ".join("(tag=? AND kind=?)" for _ in mine)
                 args = [x for m in mine for x in m]
@@ -662,8 +820,9 @@ class Brain:
         """Counts by year → month → day (newest first), and which kinds there are to filter by."""
         cond, args = self._kind_where(kind)
         with self.lock:
-            days = self._q(f"SELECT substr(created_at,1,10) d, count(*) n FROM entries {'WHERE ' + cond if cond else ''} "
-                           "GROUP BY d ORDER BY d DESC", args)
+            days = self.remember("days", kind or "all", ("entries",), lambda: self._q(
+                f"SELECT substr(created_at,1,10) d, count(*) n FROM entries {'WHERE ' + cond if cond else ''} "
+                "GROUP BY d ORDER BY d DESC", args))
             by_kind = {r["kind"]: r["n"] for r in self._q("SELECT kind, count(*) n FROM entries GROUP BY kind")}
         years: list[dict] = []
         for r in days:
@@ -789,8 +948,9 @@ class Brain:
             found = []
             for delta in sorted(range(-window, window + 1), key=abs):
                 d = (target + timedelta(days=delta)).isoformat()
-                rows = [r for r in self._q("SELECT * FROM entries WHERE substr(created_at,1,10)=? AND kind NOT IN ('answer') "
-                                           "ORDER BY length(text) DESC", (d,))
+                rows = [r for r in self._q("SELECT * FROM entries WHERE created_at >= ? AND created_at < ? "
+                                           "AND kind NOT IN ('answer') ORDER BY length(text) DESC, id",
+                                           (d, (target + timedelta(days=delta + 1)).isoformat()))
                         if r["id"] not in sealed and r["id"] not in private]
                 if rows:
                     found, hit = rows[:2], target + timedelta(days=delta)
@@ -803,30 +963,33 @@ class Brain:
             out.append({"type": "echo", "title": f"{word} ago{' today' if exact else ''}",
                         "context": fmt_day(hit) if not exact else dfmt(hit, "%A %-d %B %Y"),
                         "entries": self._hydrate(found, now)})
-        deep = self._deep_echo(td, sealed | private)
+        deep = self.remember("deep echo", td, ("entries", "tags", "capsules"), lambda: self._deep_echo(td, sealed | private))
         if deep:
             out.append(dict(deep, entries=self._hydrate(deep["entries"], now)))
         return out
 
     def _deep_echo(self, td: date, skip: set[int]) -> dict | None:
         """Further back than two years: the nearest anniversary within three days, any year."""
-        best = None
-        for r in self._q("SELECT * FROM entries WHERE created_at < ? AND kind NOT IN ('answer') "
-                         "ORDER BY length(text) DESC", (_add_months(td, -30).isoformat(),)):
-            if r["id"] in skip:
-                continue
-            d = to_date(r["created_at"])
+        days = defaultdict(list)  # (days off the anniversary, years ago) -> the days that far off
+        for r in self._q("SELECT DISTINCT substr(created_at,1,10) d FROM entries WHERE created_at < ?",
+                         (_add_months(td, -30).isoformat(),)):
+            d = to_date(r["d"])
             years = round((td - d).days / 365.25)
             if years < 3:
                 continue
             delta = (_add_months(d, 12 * years) - td).days
-            if abs(delta) > 3:
-                continue
-            rank = (abs(delta), years)
-            if best is None or rank < best[0]:
-                best = (rank, d, [r])
-            elif rank == best[0] and d == best[1] and len(best[2]) < 2:
-                best[2].append(r)
+            if abs(delta) <= 3:
+                days[(abs(delta), years)].append(d)
+        best = None
+        for rank in sorted(days):  # the nearest anniversary with something to show, longest first
+            rows = [r for d in days[rank] for r in self._q(
+                "SELECT * FROM entries WHERE created_at >= ? AND created_at < ? AND kind NOT IN ('answer')",
+                (d.isoformat(), (d + timedelta(days=1)).isoformat())) if r["id"] not in skip]
+            if rows:
+                rows.sort(key=lambda r: (-len(r["text"]), r["id"]))
+                hit = to_date(rows[0]["created_at"])
+                best = (rank, hit, [r for r in rows if to_date(r["created_at"]) == hit][:2])
+                break
         if not best:
             return None
         (gap, years), hit, rows = best
@@ -849,10 +1012,11 @@ class Brain:
             "SELECT t.tag FROM tags t JOIN entries e ON e.id=t.entry_id WHERE e.created_at >= ?",
             (iso(now - timedelta(days=14)),)))
         sealed = self._sealed_ids(td)
-        cands = self._q("SELECT * FROM entries WHERE created_at < ? AND last_resurfaced IS NULL AND length(text) > 60 "
-                        "AND kind IN ('note','link','decision','answer','reflection','article','book') "
-                        "AND id NOT IN (SELECT entry_id FROM tags WHERE tag IN ('private','noresurface'))",
-                        (iso(now - timedelta(days=45)),))
+        cands = self.remember("old notes", td, ("entries", "tags"), lambda: self._q(
+            "SELECT id, kind FROM entries WHERE +created_at < ? AND last_resurfaced IS NULL AND length(text) > 60 "
+            "AND kind IN ('note','link','decision','answer','reflection','article','book') "
+            "AND id NOT IN (SELECT entry_id FROM tags WHERE tag IN ('private','noresurface')) ORDER BY created_at, id",
+            ((td - timedelta(days=45)).isoformat(),)))
         cands = [c for c in cands if c["id"] not in sealed]
         if not cands:
             return out
@@ -863,7 +1027,7 @@ class Brain:
         rng = random.Random(td.toordinal())  # same gem all day
         weights = [1 + 3 * sum(recent_tags.get(t, 0) > 0 for t in tag_map[c["id"]]) for c in cands]
         pick = rng.choices(cands, weights=weights, k=1)[0]
-        e = self._hydrate([pick], now)[0]
+        e = self._hydrate(self._q("SELECT * FROM entries WHERE id=?", (pick["id"],)), now)[0]
         why = [t for t in tag_map[pick["id"]] if recent_tags.get(t)]
         out.append({"type": "gem", "id": pick["id"],
                     "title": "A book you were reading" if pick["kind"] == "book" else "A forgotten note",
@@ -1070,7 +1234,6 @@ class Brain:
             self._attach(eid, new, now, origin="rules")
             self.db.execute("UPDATE capsules SET text=? WHERE entry_id=? AND origin='scheduled' AND opened_at IS NULL",
                             (text, eid))
-            self.kv_set("documents_changed", (self.kv_get("documents_changed") or 0) + 1)  # search sees the new words
             self._event("edit", "entry", eid, at=now)
             self.db.commit()
             entry = self._hydrate(self._q("SELECT * FROM entries WHERE id=?", (eid,)), now)[0]
@@ -1133,12 +1296,14 @@ class Brain:
             return []
         filters = re.findall(r"[#@][\w-]+", q)
         text_q = re.sub(r"[#@][\w-]+", " ", q).strip()
+
+        def look() -> dict[int, float]:
+            found = dict(self.index().search(text_q, k=limit * 3))
+            for i in self.per_entry("phrase", text_q, "text LIKE ?", (f"%{text_q}%",), lambda r: True, limit=200):
+                found[i] = found.get(i, 0) + 0.35
+            return found
+        scores = dict(self.remember("search", (text_q, limit), ("entries",), look)) if text_q else {}
         with self.lock:
-            scores: dict[int, float] = {}
-            if text_q:
-                scores.update(self.index().search(text_q, k=limit * 3))
-                for r in self._q("SELECT id FROM entries WHERE text LIKE ? AND kind != 'capsule' LIMIT 200", (f"%{text_q}%",)):
-                    scores[r["id"]] = scores.get(r["id"], 0) + 0.35
             for f in filters:
                 kind = "person" if f[0] == "@" else "tag"
                 ids = {r["entry_id"] for r in self._q("SELECT entry_id FROM tags WHERE kind=? AND tag=?", (kind, f[1:].lower()))}
@@ -1205,6 +1370,7 @@ class Brain:
                        r"january|february|march|april|may|june|july|august|september|october|november|december|\d+)\b",
                        " ", q.lower(), flags=re.I)
         topic = re.sub(r"[^\w#@ -]", " ", topic).strip()
+        self.index()  # wait for it here if it's being built, not while holding up everything else
         with self.lock:
             if period:
                 start, end, label = period
@@ -1300,7 +1466,7 @@ class Brain:
             now_c, before_c = tag_counts(d30, iso(now + timedelta(days=1))), tag_counts(d60, d30)
             themes = [{"tag": t, "now": now_c[t], "before": before_c.get(t, 0), "delta": now_c[t] - before_c.get(t, 0)}
                       for t in set(now_c) | set(before_c)]
-            themes.sort(key=lambda x: (-(x["now"] + x["before"])))
+            themes.sort(key=lambda x: (-(x["now"] + x["before"]), x["tag"]))
             themes = themes[:10]
             people = [{"person": r["tag"], "n": r["n"], "last": ago(to_dt(r["last"]), now)} for r in self._q(
                 "SELECT t.tag, count(*) n, max(e.created_at) last FROM tags t JOIN entries e ON e.id=t.entry_id "

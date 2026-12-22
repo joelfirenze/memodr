@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -38,6 +39,25 @@ class ThreadsTest(unittest.TestCase):
             self.assertEqual(wrong[:3], [])
             self.assertEqual(b._one("SELECT count(*) FROM entries")[0], 60)
             b.db.close()
+
+    def test_closing_while_another_thread_is_reading(self):
+        with tempfile.TemporaryDirectory() as d:
+            b = Brain(Path(d) / "b.db")
+            ended = []
+
+            def read():
+                try:
+                    while True:
+                        b._q("SELECT * FROM kv")
+                except sqlite3.ProgrammingError:  # closed: a plain error, not a crash
+                    ended.append(1)
+            threads = [threading.Thread(target=read, daemon=True) for _ in range(4)]
+            for t in threads:
+                t.start()
+            b.db.close()
+            for t in threads:
+                t.join(5)
+            self.assertEqual(len(ended), 4)
 
 
 if __name__ == "__main__":

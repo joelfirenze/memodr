@@ -93,21 +93,20 @@ def _hay(brain, r, title: str | None) -> str:
     return (title or "") + "\n" + brain._index_text(r)
 
 
-def _candidates(brain, terms: list[str], now: datetime):
-    """Rows that might hold any of the terms: a cheap SQL pass before the exact match."""
+def _likes(terms: list[str]) -> tuple[str, list[str]]:
+    """SQL for rows that might hold any of the terms: a cheap pass before the exact match."""
     likes, args = [], []
     for t in terms:
         first = re.split(r"[\s_-]+", t.strip().lstrip("#@"))[0]
         likes.append("(text LIKE ? OR meta LIKE ?)")
         args += [f"%{first}%", f"%{first}%"]
-    tagged = defaultdict(set)
+    return " OR ".join(likes), args
+
+
+def _tagged(brain, terms: list[str]) -> set[int]:
     slugs = [_slug(t) for t in terms]
-    for r in brain._q(f"SELECT entry_id, tag FROM tags WHERE kind='tag' AND tag IN ({','.join('?' * len(slugs))})", slugs):
-        tagged[r["entry_id"]].add(r["tag"])
-    ids = ",".join(str(i) for i in tagged) or "0"
-    rows = brain._q(f"SELECT * FROM entries WHERE kind != 'capsule' AND (({' OR '.join(likes)}) OR id IN ({ids}))", args)
-    sealed = brain._sealed_ids(now.date())
-    return [r for r in rows if r["id"] not in sealed], tagged
+    return {r["entry_id"] for r in brain._q(
+        f"SELECT entry_id FROM tags WHERE kind='tag' AND tag IN ({','.join('?' * len(slugs))})", slugs)}
 
 
 def _words(brain, r) -> set:
@@ -117,28 +116,24 @@ def _words(brain, r) -> set:
 
 
 def _doc_freq(brain) -> tuple[Counter, int]:
-    """How many entries hold each word. Kept until entries change; new entries are added to it."""
-    key = brain._index_key
-    cache = getattr(brain, "_topic_df", None)
-    if cache and cache[0] == key and key is not None:
-        return cache[1], cache[2]
-    sql = "SELECT id, kind, text, meta FROM entries WHERE kind != 'capsule'"
-    old = cache[0] if cache else None
-    if old and key and old[1] is not None and key[2] == old[2] and \
-            key[0] - old[0] == brain._one("SELECT count(*) FROM entries WHERE id > ?", (old[1],))[0]:
-        df, n, rows = cache[1], cache[2], brain._q(sql + " AND id > ?", (old[1],))
-    else:
-        df, n, rows = Counter(), 0, brain._q(sql)
-    for r in rows:
-        df.update(_words(brain, r))
-        n += 1
-    brain._topic_df = (key, df, n)
-    return df, n
+    """How many entries hold each word. New entries are added as they come; a rewritten one keeps its old words
+    here until the index is next built from scratch, which is close enough for telling common words from rare."""
+    with brain._index_lock:
+        last, df, n = brain._topic_df or (0, Counter(), 0)
+        while rows := brain._q("SELECT id, kind, text, meta FROM entries WHERE id > ? AND kind != 'capsule' "
+                               "ORDER BY id LIMIT 500", (last,)):
+            for r in rows:
+                df.update(_words(brain, r))
+            n, last = n + len(rows), rows[-1]["id"]
+        fresh = n - (brain._topic_df[2] if brain._topic_df else 0)
+        brain._topic_df = (last, df, n)
+        if fresh >= 200 and brain._index is not None:
+            brain._save_index()
+        return df, n
 
 
 def _themes(brain, ids: list[int], exclude: list[str], k: int = 8) -> list[dict]:
     """Words that turn up with this topic far more often than in the rest of your brain."""
-    brain.index()  # keeps _index_key current
     n = len(ids)
     if n < 6:
         return []
@@ -166,6 +161,59 @@ def _themes(brain, ids: list[int], exclude: list[str], k: int = 8) -> list[dict]
     return [{"term": w, "n": c} for w, (_, c) in best]
 
 
+def _matches(brain, terms: list[str], pats: list[re.Pattern], now: datetime) -> list[dict]:
+    """Every entry that names one of the terms or is tagged with it, and how strongly."""
+    def look(r, tagged: bool = False) -> dict | None:
+        meta = json.loads(r["meta"] or "{}")
+        title = _title(brain, r, meta)
+        hay = _hay(brain, r, title)
+        n = sum(len(p.findall(hay)) for p in pats)
+        if not n and not tagged:
+            return None
+        return {
+            "id": r["id"], "kind": r["kind"], "group": _kind_key(r["kind"]), "day": r["created_at"][:10],
+            "title": title or None, "excerpt": None if title else " ".join(r["text"].split())[:140],
+            "snippet": _snippet(brain._index_text(r), pats), "n": n,
+            "about": bool(title) and any(p.search(title) for p in pats) or n >= 3 or (n >= 2 and len(hay) < 3000),
+        }
+    where, args = _likes(terms)
+    named = brain.per_entry("topic", tuple(terms), where, tuple(args), look)
+    tagged = _tagged(brain, terms)
+    found = dict(named)
+    missing = [i for i in tagged if i not in found]
+    for a in range(0, len(missing), 500):
+        for r in brain._q(f"SELECT * FROM entries WHERE kind != 'capsule' AND id IN ({','.join(map(str, missing[a:a + 500]))})"):
+            found[r["id"]] = look(r, tagged=True)
+    sealed = brain._sealed_ids(now.date())
+    return [dict(m, about=True) if i in tagged else m for i, m in sorted(found.items()) if i not in sealed]
+
+
+def _holding(brain, found: list[dict], term: str, pats: list[re.Pattern]) -> list[dict]:
+    """The ones that also hold one of the patterns. Remembered entry by entry, until an entry is rewritten."""
+    key, now = ("holds", term.lower()), brain._entries_key()
+    kept = brain._memo.peek(key)
+    redo = brain._rewritten_since(kept[0], now) if kept else None
+    known = {i: v for i, v in kept[1].items() if i not in redo} if redo is not None else {}
+    ids = [f["id"] for f in found if f["id"] not in known]
+    for a in range(0, len(ids), 500):
+        for r in brain._q(f"SELECT * FROM entries WHERE id IN ({','.join(map(str, ids[a:a + 500]))})"):
+            hay = _hay(brain, r, _title(brain, r, json.loads(r["meta"] or "{}")))
+            known[r["id"]] = any(p.search(hay) for p in pats)
+    brain._memo.put(key, now, known)
+    return [f for f in found if known.get(f["id"])]
+
+
+def _kept_themes(brain, ids: tuple, exclude: list[str]) -> list[dict]:
+    """_themes, remembered until one of these entries is rewritten. (New entries elsewhere shift what's common
+    in the whole brain, but far too little to matter.)"""
+    key, now = ("themes", ids, tuple(exclude)), brain._entries_key()
+    kept = brain._memo.peek(key)
+    redo = brain._rewritten_since(kept[0], now) if kept else None
+    themes = kept[1] if redo is not None and not redo & set(ids) else _themes(brain, ids, exclude)
+    brain._memo.put(key, now, themes)
+    return themes
+
+
 def find(brain, subject: str, narrow: list[str] | None = None, kind: str | None = None, year: str | None = None,
          now: datetime | None = None, ai: bool = True) -> dict:
     now = now or datetime.now()
@@ -176,26 +224,12 @@ def find(brain, subject: str, narrow: list[str] | None = None, kind: str | None 
         raise ValueError("say what to look for")
     and_pats = [[p for p in map(_pattern, t.split("|")) if p] for t in narrow]  # each must match; "a|b" either
     labels = dict(brain.HISTORY_KINDS)
+    brain.index()  # if it's being built, wait here rather than while holding up everything else
+    found = _matches(brain, terms, pats, now)
+    for t, ps in zip(narrow, and_pats):
+        if ps:
+            found = _holding(brain, found, t, ps)
     with brain.lock:
-        rows, tagged = _candidates(brain, terms, now)
-        found = []
-        for r in rows:
-            meta = json.loads(r["meta"] or "{}")
-            title = _title(brain, r, meta)
-            hay = _hay(brain, r, title)
-            n = sum(len(p.findall(hay)) for p in pats)
-            is_tagged = r["id"] in tagged
-            if not n and not is_tagged:
-                continue
-            if any(ps and not any(p.search(hay) for p in ps) for ps in and_pats):
-                continue
-            in_title = bool(title) and any(p.search(title) for p in pats)
-            found.append({
-                "id": r["id"], "kind": r["kind"], "group": _kind_key(r["kind"]), "day": r["created_at"][:10],
-                "title": title or None, "excerpt": None if title else " ".join(r["text"].split())[:140],
-                "snippet": _snippet(brain._index_text(r), pats), "n": n,
-                "about": in_title or is_tagged or n >= 3 or (n >= 2 and len(hay) < 3000),
-            })
         everything = found
         if kind:
             found = [f for f in found if f["group"] == kind]
@@ -214,7 +248,8 @@ def find(brain, subject: str, narrow: list[str] | None = None, kind: str | None 
         total = len(found)
         kinds = Counter(f["group"] for f in everything if not year or f["day"][:4] == str(year))
         years = Counter(f["day"][:4] for f in everything if not kind or f["group"] == kind)
-        themes = _themes(brain, [f["id"] for f in found], terms + narrow) if total >= 8 else []
+        ids = tuple(sorted(f["id"] for f in found))
+        themes = _kept_themes(brain, ids, terms + narrow) if total >= 8 else []
     days = sorted(f["day"] for f in found)
     res = {
         "subject": subject, "terms": terms, "and": narrow, "kind": kind, "year": year,
@@ -279,9 +314,7 @@ def _with_ai(brain, res: dict, found: list[dict], pats: list[re.Pattern], now: d
         if not isinstance(t, str) or not t.strip() or _pattern(t) is None or any(p.match(t) for p in pats):
             continue
         p = _pattern(t)
-        with brain.lock:
-            rows, _ = _candidates(brain, [t], now)
-            n = sum(1 for r in rows if r["id"] not in texts and p.search(_hay(brain, r, _title(brain, r, json.loads(r["meta"] or "{}")))))
+        n = sum(1 for f in _matches(brain, [t], [p], now) if f["n"] and f["id"] not in texts)
         if n and n <= max(10, 2 * res["total"]):  # far more than the topic itself: a different topic, not another name for it
             related.append({"term": t.strip()[:40], "n": n})
     res["related"] = related[:5]
