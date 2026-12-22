@@ -9,8 +9,9 @@ class PromptsTest(unittest.TestCase):
     def test_four_a_day_one_of_each_kind_two_carried_over(self):
         day = datetime(2026, 12, 15, 9)
         for n in range(30):
-            today = prompts.today(day + timedelta(days=n))
-            tomorrow = prompts.today(day + timedelta(days=n + 1))
+            always, *today = prompts.today(day + timedelta(days=n))
+            _, *tomorrow = prompts.today(day + timedelta(days=n + 1))
+            self.assertEqual(always["before"], "future me in 6 months: ")  # there every day, first
             self.assertEqual(sorted(p["kind"] for p in today), ["decide", "letter", "predict", "todo"])
             self.assertEqual(len({p["text"] for p in today} & {p["text"] for p in tomorrow}), 2)
 

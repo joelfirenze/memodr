@@ -189,7 +189,6 @@ const PLACEHOLDERS = [
   'What happened today that you want to remember?',
   'Anything you promised someone?',
   "What do you think will happen? (predict: … 70% by june)",
-  'Write to yourself in six months…',
 ];
 
 function mountComposer(el, { ref = null, prefill = '', autofocus = false, inSheet = false, onSaved } = {}) {

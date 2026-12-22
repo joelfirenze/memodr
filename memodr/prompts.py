@@ -2,7 +2,7 @@
 
 Each prompt starts a line in the writing box: a prediction, a promise with a date, a letter to future you, or a
 decision to review. Each day gets four, one of each kind; the next day keeps two of them and brings two new ones,
-so the set changes without lurching. Everyone sees the same set on the same day, on every device.
+so the set changes without lurching. One more, a letter to yourself in six months, is always there. Everyone sees the same set on the same day, on every device.
 """
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ from datetime import date, datetime
 
 MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
           "november", "december"]
+
+# There every day, ahead of the ones that change.
+ALWAYS = [("letter", "Write to yourself in six months.", "future me in 6 months: ", "")]
 
 # In a fixed order of kinds (prediction, promise, letter, decision), so any four in a row has one of each.
 # {m1}, {m3}, {m6}: the month one, three or six months from now. `before` goes in the box before the cursor,
@@ -59,7 +62,6 @@ def today(now: datetime | None = None) -> list[dict]:
     start = (d.toordinal() * STEP) % len(PROMPTS)
     fill = {"m1": _month(d, 1), "m3": _month(d, 3), "m6": _month(d, 6)}
     out = []
-    for i in range(PER_DAY):
-        kind, text, before, after = PROMPTS[(start + i) % len(PROMPTS)]
+    for kind, text, before, after in ALWAYS + [PROMPTS[(start + i) % len(PROMPTS)] for i in range(PER_DAY)]:
         out.append({"kind": kind, "text": text, "before": before, "after": after.format(**fill)})
     return out
