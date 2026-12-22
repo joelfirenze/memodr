@@ -387,8 +387,7 @@ async function viewToday() {
     <div id="start"></div>
     <div id="today-composer"></div>
     <div id="inbox"></div>
-    ${questionHTML(td.question)}
-    <div id="pull"></div>
+    <div id="prompts"></div>
     <div id="deck"></div>
     <div id="toread"></div>
     <div id="listen"></div>
@@ -397,14 +396,12 @@ async function viewToday() {
   mountComposer($('#today-composer'), { onSaved: (res) => { if (!res.queued) refreshFaces().catch(() => {}); } });
   renderFaces(td);
   renderListen(td.listen);
-  state.pullAt = 0;
-  renderPull(td.threads);
+  renderPrompts(td);
   state.deck = td.deck; state.deckRest = false;
   renderDeck();
   renderPile(td.pile);
   renderStart(td.welcome);
   renderInbox(td.inbox);
-  bindQuestion();
 }
 async function refreshFaces() {
   const td = await api('/api/today');
@@ -424,28 +421,84 @@ function renderFaces(td) {
       <section class="face ahead" aria-labelledby="face-ahead">
         <div class="face-head"><span class="glyph" aria-hidden="true">◑</span><h2 id="face-ahead">Looking ahead</h2><span class="count">${td.ahead.length}</span></div>
         ${td.ahead.map(aheadCard).join('') || '<p class="empty">Nothing needs you today.</p>'}
-        <div id="nudge"></div>
         ${td.upcoming.length ? `<div class="card" style="animation-delay:.1s"><div class="kicker"><b>Coming up</b> · next 7 to 14 days</div>
           <ul class="upcoming">${td.upcoming.map((u) => `<li><span class="when">${esc(u.when)}</span><span class="what">${esc(u.text)}</span></li>`).join('')}</ul></div>` : ''}
       </section>
     </div>`;
-  renderNudge();
 }
-// A nudge to look ahead: one of today's prompts, and quietly another if it doesn't land.
-function renderNudge() {
-  const el = $('#nudge'), ps = state.today?.prompts;
-  if (!el || !ps?.length) return;
-  const p = ps[(state.nudgeAt || 0) % ps.length];
-  el.innerHTML = `<div class="card nudge">
-    <p class="nudge-q">${esc(p.text)}</p>
-    <div class="actions"><button class="btn small" data-act="nudge-write">Write it</button>
-      <button class="btn small ghost" data-act="nudge-next" aria-label="Another prompt">Not this one</button></div></div>`;
+// Something to write about: the day's question, nudges to look ahead and threads to pull, side by side.
+// Swipe, scroll or use the arrows; it never moves by itself.
+const NUDGE_KIND = { predict: 'A prediction', todo: 'A promise', letter: 'A letter to future you', decide: 'A decision' };
+function promptSlides(td) {
+  const nudges = (td.prompts || []).map(nudgeHTML), threads = (td.threads || []).map(threadHTML);
+  const mixed = [];
+  for (let i = 0; i < Math.max(nudges.length, threads.length); i++) mixed.push(...nudges.slice(i, i + 1), ...threads.slice(i, i + 1));
+  return [questionHTML(td.question), ...mixed];
 }
-function writeNudge() {
-  const p = state.today.prompts[(state.nudgeAt || 0) % state.today.prompts.length];
-  const ta = $('#today-composer textarea');
+function nudgeHTML(p, i) {
+  return `<section class="prompt nudge"><div class="eyebrow">Look ahead<span class="dot">·</span>${esc(NUDGE_KIND[p.kind] || '')}</div>
+    <p class="q">${esc(p.text)}</p>
+    <div class="actions"><button class="btn small" data-act="nudge-write" data-i="${i}">Write it</button></div></section>`;
+}
+function renderPrompts(td) {
+  const el = $('#prompts'), slides = promptSlides(td), n = slides.length;
+  el.innerHTML = `<section class="prompts" aria-roledescription="carousel" aria-label="Something to write about">
+    <div class="prompts-head"><h2>Something to write about</h2><span class="count" aria-live="polite"></span>
+      <button class="btn small" data-act="prompt-step" data-step="-1" aria-label="Previous prompt">←</button>
+      <button class="btn small" data-act="prompt-step" data-step="1" aria-label="Next prompt">→</button></div>
+    <div class="prompts-track" tabindex="0" role="group" aria-label="Prompts: use the arrow keys to move">
+      ${slides.map((h, i) => `<div class="slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${n}">${h}</div>`).join('')}
+    </div></section>`;
+  const track = $('.prompts-track', el);
+  const at = state.promptDay === td.date ? Math.min(state.promptAt || 0, n - 1) : 0;  // come back to where you were
+  state.promptDay = td.date;
+  markPrompt(at);
+  track.scrollLeft = slideLeft(track, at);
+  let sliding = null;  // where the arrows are taking it: quick presses add up instead of waiting for the slide
+  track.slideTo = (to, calm) => {
+    sliding = to;
+    markPrompt(to);
+    track.scrollTo({ left: slideLeft(track, to), behavior: calm ? 'auto' : 'smooth' });
+  };
+  for (const ev of ['touchstart', 'wheel', 'pointerdown']) track.addEventListener(ev, () => { sliding = null; }, { passive: true });
+  track.addEventListener('scroll', () => {
+    if (sliding !== null) {
+      if (Math.abs(slideLeft(track, sliding) - track.scrollLeft) < 2) sliding = null;
+      return;
+    }
+    const off = [...track.children].map((_, i) => Math.abs(slideLeft(track, i) - track.scrollLeft));
+    markPrompt(off.indexOf(Math.min(...off)));
+  }, { passive: true });
+  track.addEventListener('keydown', (e) => {
+    if (e.target !== track || !['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+    e.preventDefault();
+    stepPrompt(e.key === 'ArrowRight' ? 1 : -1);
+  });
+  bindQuestion();
+}
+const slideLeft = (track, i) => track.children[i].offsetLeft - track.children[0].offsetLeft;
+function markPrompt(i) {
+  const slides = $$('.prompts .slide');
+  state.promptAt = i;
+  $('.prompts .count').textContent = `${i + 1} of ${slides.length}`;
+  slides.forEach((s, k) => { s.classList.toggle('on', k === i); s.inert = k !== i; });  // Tab stays on the one you're looking at
+}
+function stepPrompt(step) {  // past the last one is the first again
+  const track = $('.prompts-track'), n = track.children.length, to = (state.promptAt + step + n) % n;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(to - state.promptAt) > 1;
+  track.slideTo(to, calm);
+}
+function writeNudge(i) {
+  const p = state.today.prompts[i], text = p.before + p.after;
+  let ta = $('#today-composer textarea');
   if (!ta) return;
-  ta.value = p.before + p.after;
+  if (ta.value.trim() && ta.value !== state.starter) {  // something half written: leave it be, and write this one in the sheet
+    openSheet({ prefill: text });
+    ta = $('#sheet textarea');
+    setTimeout(() => ta.setSelectionRange(p.before.length, p.before.length), 80);
+    return;
+  }
+  ta.value = state.starter = text;
   ta.dispatchEvent(new Event('input'));
   ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
   ta.focus({ preventScroll: true });
@@ -490,23 +543,18 @@ function dropEp(row) {
 }
 
 // A thread to pull: one of today's directions, from across what you've read, written and heard.
-function renderPull(ts) {
-  const el = $('#pull');
-  if (!el) return;
-  if (!ts?.length) { el.innerHTML = ''; return; }
-  const t = ts[state.pullAt % ts.length];
+function threadHTML(t, i) {
+  const text = t.text.replace(/“([^”]{90,})”/g, (_, quote) => `“${trim(quote, 80)}”`);  // in full once you think it through
   const links = (t.entries || []).map((e) => `<button class="link" data-act="entry" data-id="${e.id}">${esc(trim(e.title, 48))}</button>`).join('<span class="dot">·</span>');
-  el.innerHTML = `<section class="pull" aria-label="A thread to pull">
+  return `<section class="prompt pull">
     <div class="eyebrow">A thread to pull<span class="dot">·</span>${esc(t.label)}</div>
-    <p class="q">${esc(t.text)}</p>
+    <p class="q${text.length > 130 ? ' long' : ''}">${esc(text)}</p>
     ${links ? `<div class="pull-links">${links}</div>` : ''}
     <div class="actions">
       ${t.card_id ? `<button class="btn small" data-act="deck" data-id="${t.card_id}" data-action="reading">I'll start it</button>`
-        : `<button class="btn small" data-act="pull-write">Think it through</button>`}
-      ${ts.length > 1 ? `<button class="btn small ghost" data-act="pull-next">Another thread <span class="muted">${(state.pullAt % ts.length) + 1}/${ts.length}</span></button>` : ''}
+        : `<button class="btn small" data-act="pull-write" data-i="${i}">Think it through</button>`}
     </div></section>`;
 }
-
 // The reading deck: a card at a time about the books in your life.
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function deckHead(st) {
@@ -744,7 +792,7 @@ function dropPile(row) {
 }
 
 function questionHTML(q) {
-  return `<section class="question" id="question"><div class="eyebrow">Question of the day</div><p class="q">${esc(q.text)}</p>
+  return `<section class="prompt question" id="question"><div class="eyebrow">Question of the day</div><p class="q">${esc(q.text)}</p>
     ${q.answered ? `<div class="answered">${esc(q.answer)}</div>`
       : `<form id="q-form"><input id="q-input" placeholder="A sentence is plenty…" aria-label="Your answer" autocomplete="off"><button class="btn primary">Answer</button></form>`}</section>`;
 }
@@ -1430,11 +1478,10 @@ document.addEventListener('click', async (ev) => {
       case 'deck-none': renderDeck(await api('/api/deck/now', { body: { action: 'none' } })); break;
       case 'deck-next': state.deckRest = false; renderDeck(); break;
       case 'deck-rest': state.deckRest = true; renderDeck(); break;
-      case 'pull-next': state.pullAt += 1; renderPull(state.today.threads); break;
-      case 'nudge-next': state.nudgeAt = (state.nudgeAt || 0) + 1; renderNudge(); break;
-      case 'nudge-write': writeNudge(); break;
+      case 'prompt-step': stepPrompt(Number(el.dataset.step)); break;
+      case 'nudge-write': writeNudge(Number(el.dataset.i)); break;
       case 'pull-write': {
-        const t = state.today.threads[state.pullAt % state.today.threads.length];
+        const t = state.today.threads[Number(el.dataset.i)];
         const ids = (t.entries || []).map((e) => e.id);
         openSheet({ ref: ids.length ? ids[ids.length - 1] : null, prompt: t.text });
         break;
